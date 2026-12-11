@@ -53,7 +53,7 @@ corrupt them.
 ## Gates
 
 See [docs/GATES.md](docs/GATES.md). G0/G1/G3 pass. G2 streaming first result and jump pass;
-the full cold scan to a record at the very end of 2GB is disk-bound (~20s) and needs a
+the full cold scan to a record at the very end of 2GB is disk-bound (~20–33s) and needs a
 persistent index before that specific case can meet 200ms.
 
 Dependencies: `gioui.org` (fixed stack), `golang.org/x/exp/shiny` (icon data already in

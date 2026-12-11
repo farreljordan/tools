@@ -45,7 +45,7 @@ scripts/gate2.sh
 ```
 first result (match in the scan prefix)  28µs
 jump to hit                              7–21ms
-full scan to last record                 20.4s
+full scan to last record                 20–33s (disk/cache dependent)
 ```
 
 The streaming first result and the jump pass their budgets. A match that exists only in the
