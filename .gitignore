@@ -1,0 +1,7 @@
+bin/
+dist/
+*.app
+*.exe
+*.test
+.DS_Store
+*.log
