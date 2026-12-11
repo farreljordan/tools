@@ -29,6 +29,12 @@ type Host interface {
 	Invalidate()
 	// SelectTool routes the shell to a registered tool by ID.
 	SelectTool(id string)
+	// CaptureKeyboard tells the shell to yield Escape/Tab/arrow keys to the
+	// active tool. Tools that open a text field use it so shell shortcuts do
+	// not steal typing. Cmd/Ctrl+K remains global.
+	CaptureKeyboard(on bool)
+	// OpenSearch opens the shell-owned global search palette.
+	OpenSearch()
 }
 
 // Env is passed to a tool's root view on every frame.
@@ -49,6 +55,8 @@ type Hit struct {
 	Title string
 	// Detail is the secondary line, e.g. "file.json · $.items[3].name".
 	Detail string
+	// Target is an optional tool-specific byte offset, used for local find.
+	Target int
 	// Action runs on the UI goroutine when the result is activated.
 	Action func(Host)
 }

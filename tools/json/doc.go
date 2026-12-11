@@ -1,0 +1,427 @@
+package json
+
+import (
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+const (
+	maxCachedChildren = 300_000
+	indexChunk        = 24
+)
+
+// Document is one memory-mapped JSON file. Bytes are never copied wholesale;
+// nodes are byte spans into the mapping.
+type Document struct {
+	ID   uint64
+	Path string
+	Name string
+
+	data []byte
+	size int
+	root Node
+	mm   *mapping
+
+	lifeMu sync.Mutex
+	refs   int
+	closed bool
+
+	cacheMu  sync.Mutex
+	caches   map[int]*childrenCache
+	expanded map[int]bool
+	cached   int
+	parseErr error
+
+	tempPath      string
+	escapedSource []byte
+	label         string
+	libraryPath   string
+	libraryGroup  string
+	rootValid     bool
+	focus         map[int]Node
+	focusKey      map[int]string
+}
+
+type childrenCache struct {
+	children []Node
+	next     int
+	end      int
+	complete bool
+	blocked  bool
+	err      error
+}
+
+func openDocument(id uint64, path string) (*Document, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if st.IsDir() {
+		f.Close()
+		return nil, &parseError{msg: "path is a directory"}
+	}
+	if st.Size() > int64(int(^uint(0)>>1)) {
+		f.Close()
+		return nil, &parseError{msg: "file too large for this platform"}
+	}
+	size := int(st.Size())
+	m, err := mapFile(f, size)
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	data := m.bytes()
+	i := 0
+	if len(data) >= 3 && data[0] == 0xef && data[1] == 0xbb && data[2] == 0xbf {
+		i = 3
+	}
+	i = skipSpace(data, i)
+	d := &Document{
+		ID:       id,
+		Path:     path,
+		Name:     filepath.Base(path),
+		data:     data,
+		size:     size,
+		mm:       m,
+		refs:     1,
+		caches:   map[int]*childrenCache{},
+		expanded: map[int]bool{},
+		focus:    map[int]Node{},
+		focusKey: map[int]string{},
+	}
+	if i >= len(data) {
+		d.parseErr = &parseError{off: i, msg: "empty document"}
+		return d, nil
+	}
+	kind, end, err := valueHeader(data, i)
+	if err != nil {
+		d.parseErr = err
+		return d, nil
+	}
+	root := Node{Start: i, Kind: kind, Depth: 0, Index: -1, KeyStart: -1, KeyEnd: -1}
+	if kind.container() {
+		root.End = len(data)
+	} else {
+		root.End = end
+	}
+	d.root = root
+	d.rootValid = true
+	d.expanded[root.Start] = true
+	if size <= validateLimit {
+		d.parseErr = validate(data)
+	}
+	return d, nil
+}
+
+func (d *Document) Root() Node { return d.root }
+
+func (d *Document) RootValid() bool { return d.rootValid }
+
+func (d *Document) Data() []byte { return d.data }
+
+func (d *Document) Size() int { return d.size }
+
+func (d *Document) Label() string {
+	if d.label != "" {
+		return d.label
+	}
+	return d.Name
+}
+
+func (d *Document) Err() error {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	return d.parseErr
+}
+
+func (d *Document) EscapedSource() []byte { return d.escapedSource }
+
+// SetFocus records the single path child to show for a container. Search jumps
+// use it to avoid indexing millions of preceding siblings.
+func (d *Document) SetFocus(parent int, child Node, key string) {
+	d.cacheMu.Lock()
+	d.focus[parent] = child
+	if key != "" {
+		d.focusKey[child.Start] = key
+	}
+	d.cacheMu.Unlock()
+}
+
+func (d *Document) FocusOf(parent int) (Node, bool) {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	n, ok := d.focus[parent]
+	return n, ok
+}
+
+func (d *Document) FocusKey(start int) string {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	return d.focusKey[start]
+}
+
+func (d *Document) ClearFocus() {
+	d.cacheMu.Lock()
+	d.focus = map[int]Node{}
+	d.focusKey = map[int]string{}
+	d.cacheMu.Unlock()
+}
+
+// retain pins the mapping for a background reader such as global search.
+func (d *Document) retain() bool {
+	d.lifeMu.Lock()
+	defer d.lifeMu.Unlock()
+	if d.closed {
+		return false
+	}
+	d.refs++
+	return true
+}
+
+func (d *Document) release() {
+	d.lifeMu.Lock()
+	d.refs--
+	unmap := d.refs == 0 && d.closed
+	d.lifeMu.Unlock()
+	if unmap {
+		d.unmap()
+	}
+}
+
+func (d *Document) unmap() {
+	_ = d.mm.close()
+	if d.tempPath != "" {
+		_ = os.Remove(d.tempPath)
+	}
+}
+
+// Close drops the owner reference. The map is unmapped when background
+// readers are done, so closing a tab never yanks bytes out from under search.
+func (d *Document) Close() {
+	d.lifeMu.Lock()
+	if d.closed {
+		d.lifeMu.Unlock()
+		return
+	}
+	d.closed = true
+	d.refs--
+	unmap := d.refs == 0
+	d.lifeMu.Unlock()
+	if unmap {
+		d.unmap()
+	}
+}
+
+func (d *Document) drop(from, to int) { d.mm.drop(from, to) }
+
+func (d *Document) Expanded(start int) bool {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	return d.expanded[start]
+}
+
+func (d *Document) SetExpanded(start int, on bool) {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	if on {
+		d.expanded[start] = true
+	} else {
+		delete(d.expanded, start)
+	}
+}
+
+// EnsureChildren indexes immediate children until at least want are cached or
+// the container ends. It never parses grandchildren into memory.
+func (d *Document) EnsureChildren(parent Node, want int) ([]Node, bool, error) {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	c := d.caches[parent.Start]
+	if c == nil {
+		c = &childrenCache{next: parent.Start + 1}
+		d.caches[parent.Start] = c
+	}
+	if c.err != nil {
+		return c.children, c.complete, c.err
+	}
+	if len(c.children) >= want || c.complete || c.blocked {
+		return c.children, c.complete, nil
+	}
+	if want > len(c.children)+indexChunk*20 {
+		// Callers only ask for the visible window. Refuse pathological jumps
+		// that would allocate an unbounded index in one frame; the caller can
+		// ask again in chunks.
+		want = len(c.children) + indexChunk*20
+	}
+	data := d.data
+	for len(c.children) < want && !c.complete {
+		i := skipSpace(data, c.next)
+		if i >= len(data) {
+			c.err = errAt(i, "unterminated container")
+			d.parseErr = c.err
+			c.complete = true
+			break
+		}
+		if data[i] == parent.Kind.closeByte() {
+			c.end = i + 1
+			c.next = i + 1
+			c.complete = true
+			break
+		}
+		if len(c.children) > 0 {
+			if data[i] != ',' {
+				c.err = errAt(i, "expected comma")
+				d.parseErr = c.err
+				c.complete = true
+				break
+			}
+			i = skipSpace(data, i+1)
+		}
+		keyStart, keyEnd := -1, -1
+		if parent.Kind == Object {
+			if i >= len(data) || data[i] != '"' {
+				c.err = errAt(i, "expected object key")
+				d.parseErr = c.err
+				c.complete = true
+				break
+			}
+			end, err := scanString(data, i)
+			if err != nil {
+				c.err = err
+				c.complete = true
+				break
+			}
+			keyStart, keyEnd = i, end
+			i = skipSpace(data, end)
+			if i >= len(data) || data[i] != ':' {
+				c.err = errAt(i, "expected colon")
+				d.parseErr = c.err
+				c.complete = true
+				break
+			}
+			i = skipSpace(data, i+1)
+		}
+		kind, end, err := valueHeader(data, i)
+		if err != nil {
+			c.err = err
+			d.parseErr = err
+			c.complete = true
+			break
+		}
+		if kind.container() {
+			// Do not walk a giant nested container just to find its sibling.
+			// The cache stops here; the container can still be expanded.
+			if within, ok := compositeEndWithin(data, i, 4<<20); ok {
+				end = within
+			} else {
+				c.children = append(c.children, Node{
+					Start: i, Kind: kind, Depth: parent.Depth + 1, Index: len(c.children),
+					KeyStart: keyStart, KeyEnd: keyEnd,
+				})
+				c.blocked = true
+				c.next = -1
+				d.cached++
+				break
+			}
+		}
+		c.children = append(c.children, Node{
+			Start: i, End: end, KeyStart: keyStart, KeyEnd: keyEnd,
+			Kind: kind, Depth: parent.Depth + 1, Index: len(c.children),
+		})
+		c.next = end
+		d.cached++
+	}
+	d.trimLocked()
+	return c.children, c.complete, c.err
+}
+
+// LoadAll indexes every child of a container. It is used by jump-to-search-hit
+// when the target is beyond the currently loaded window.
+func (d *Document) LoadAll(parent Node) ([]Node, error) {
+	for {
+		ch, done, err := d.EnsureChildren(parent, len(d.cachedChildren(parent))+indexChunk*20)
+		if err != nil {
+			return ch, err
+		}
+		if done {
+			return ch, nil
+		}
+	}
+}
+
+// EnsureUntil loads children until the child that starts at start is indexed.
+func (d *Document) EnsureUntil(parent Node, start int) (Node, bool, error) {
+	for {
+		ch, done, err := d.EnsureChildren(parent, len(d.cachedChildren(parent))+indexChunk*20)
+		if err != nil {
+			return Node{}, false, err
+		}
+		for _, n := range ch {
+			if n.Start == start {
+				return n, true, nil
+			}
+		}
+		if done {
+			return Node{}, false, nil
+		}
+	}
+}
+
+func (d *Document) cachedChildren(parent Node) []Node {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	if c := d.caches[parent.Start]; c != nil {
+		return c.children
+	}
+	return nil
+}
+
+func (d *Document) Blocked(parent Node) bool {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	if c := d.caches[parent.Start]; c != nil {
+		return c.blocked
+	}
+	return false
+}
+
+func (d *Document) Children(parent Node) ([]Node, bool) {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	if c := d.caches[parent.Start]; c != nil {
+		return c.children, c.complete
+	}
+	return nil, false
+}
+
+// ChildEnd returns the closing-bracket offset once indexing reached it.
+func (d *Document) ChildEnd(parent Node) int {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	if c := d.caches[parent.Start]; c != nil {
+		return c.end
+	}
+	return 0
+}
+
+func (d *Document) trimLocked() {
+	if d.cached <= maxCachedChildren {
+		return
+	}
+	for start, c := range d.caches {
+		if start == d.root.Start || d.expanded[start] || c.complete {
+			continue
+		}
+		delete(d.caches, start)
+		d.cached -= len(c.children)
+		if d.cached <= maxCachedChildren {
+			break
+		}
+	}
+}

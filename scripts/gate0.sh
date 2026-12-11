@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mkdir -p bin
-go test ./... -count=1
-go build -o bin/tools .
+go test -tags stubtools ./... -count=1
+go build -tags stubtools -o bin/tools .
 
 if [[ "$(uname -s)" != "Linux" ]] || ! command -v Xvfb >/dev/null; then
   echo "gate0: build and tests pass; live RSS measurement needs Linux + Xvfb"
@@ -25,7 +25,7 @@ trap cleanup EXIT
 sleep 2
 DISPLAY=$DISPLAY_NUM LIBGL_ALWAYS_SOFTWARE=1 TOOLS_METRICS=1 ./bin/tools >/tmp/tools-gate0.log 2>&1 &
 APP=$!
-sleep 9
+sleep 12
 
 if ! kill -0 "$APP" 2>/dev/null; then
   echo "gate0 FAIL: app exited"

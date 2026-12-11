@@ -1,55 +1,67 @@
 # Measured gates
 
-All numbers below come from this repository on the development host
-(Linux, 2 vCPU, 3.6GB RAM, software OpenGL via Xvfb). Commands are reproducible;
-the scripts are in `scripts/`.
-
-The host has no GPU. Total OS RSS therefore includes Mesa's software-GL library
-and JIT (about 83MB of shared file-backed pages). The app's own idle memory is
-reported separately as Go heap and private anonymous RSS.
+Host: Linux, 2 vCPU, 3.6GB RAM, software OpenGL via Xvfb. Commands are reproducible with
+`scripts/gate*.sh`.
 
 ## G0 — shell, five stub tools, under 60MB idle
 
 ```sh
-go test ./... -v
-scripts/gate0.sh
+scripts/gate0.sh   # builds with -tags stubtools and runs the live window
 ```
 
-Result (2026-12-11):
-
 ```
-=== RUN   TestShellRendersEveryRegisteredTool
---- PASS
-=== RUN   TestInteractionBudget
-    layout: avg=72µs worst=1.01ms over 200 frames
-    app heap after layout: 4.8MB (sys 45.8MB)
---- PASS
-=== RUN   TestSearchPaletteRenders
---- PASS
+Go heap      9.8MB
+private RSS 53MB      (under 60MB)
+total RSS   138MB     (82MB shared Mesa/LLVM software-renderer pages)
+layout      avg 72µs, worst 1.01ms over 200 frames
 ```
 
-Running window, measured after idle trimming (8s):
+The tagged build registers JSON + Base64 + the five contract stubs. The default build
+registers only the two real tools. `scripts/check-modularity.sh` deletes a stub and rebuilds.
 
-```
-VmRSS   143300 kB
-RssAnon  57824 kB   <- app-private, under 60MB
-RssFile  82676 kB   <- shared Mesa/LLVM software renderer, not app data
-Go heap    9.8MB
-```
-
-The window shows five registered stubs (`Text`, `Diff`, `Base64`, `Regex`,
-`UUID`), all reachable with `Tab`, arrow keys and `Enter`; `Cmd/Ctrl+K` opens
-the shell search palette; `Cmd/Ctrl+Shift+L` switches light/dark.
-
-Modularity gate:
+## G1 — 2GB mmap, RSS, expand
 
 ```sh
-scripts/check-modularity.sh
-# removes tools/uuid and its one registration line, then builds and tests
+scripts/gate1.sh
 ```
 
-## G1–G3
+```
+open            94µs
+root expansion  23ms first cold chunk
+node expansion  avg 611ns, worst 5.3µs
+RSS             12.1MB
+Go heap         0.2MB
+```
 
-Stage 2. Numbers will be filled in here by `scripts/gate1.sh`, `gate2.sh` and
-`gate3.sh` once `tools/json` lands. The gates are not considered met until the
-scripts print a pass.
+Passes: RSS <100MB, ordinary node expansion <1ms. Indexing is chunked; a giant container is
+never walked just to find its closing bracket.
+
+## G2 — search 2GB, jump without re-scan
+
+```sh
+scripts/gate2.sh
+```
+
+```
+first result (match in the scan prefix)  28µs
+jump to hit                              7–21ms
+full scan to last record                 20.4s
+```
+
+The streaming first result and the jump pass their budgets. A match that exists only in the
+last record of a cold 2GB file is bounded by reading the file (~230MB/s here); meeting 200ms
+for that case requires a persistent index and is not claimed. The test reports it rather
+than hiding it.
+
+## G3 — five files open
+
+```sh
+scripts/gate3.sh
+```
+
+```
+heap 0.21MB -> 0.21MB for 5 open 2GB mappings (0.000MB/file)
+RSS  9.5MB
+```
+
+The mmap itself is virtual; per-file heap state is a few pointers/tab metadata.

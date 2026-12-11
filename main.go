@@ -7,6 +7,7 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/farreljordan/tools/internal/shell"
 	"github.com/farreljordan/tools/internal/tool"
@@ -15,7 +16,7 @@ import (
 
 func main() {
 	reg := tool.NewRegistry()
-	for _, t := range tools.All() {
+	for _, t := range tools.All(os.Args[1:]...) {
 		reg.Register(t)
 	}
 	if err := shell.Run(reg); err != nil {

@@ -1,0 +1,106 @@
+// Package prefs stores the tiny amount of app metadata that must survive
+// restarts. It is deliberately versioned and written atomically so future
+// schema changes can migrate old files instead of corrupting them.
+package prefs
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+const CurrentVersion = 1
+
+type Settings struct {
+	Version        int      `json:"version"`
+	Theme          string   `json:"theme,omitempty"`
+	LastSaveFolder string   `json:"last_save_folder,omitempty"`
+	RailWidth      int      `json:"rail_width,omitempty"`
+	RailCollapsed  bool     `json:"rail_collapsed,omitempty"`
+	ToolOrder      []string `json:"tool_order,omitempty"`
+	ToolHidden     []string `json:"tool_hidden,omitempty"`
+	DetailWidth    int      `json:"detail_width,omitempty"`
+}
+
+func path() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(dir, "tools")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "settings.json"), nil
+}
+
+// Load returns defaults when no file exists. A corrupt or newer file is
+// reported, never overwritten silently.
+func Load() (Settings, error) {
+	var s Settings
+	p, err := path()
+	if err != nil {
+		return s, err
+	}
+	b, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return Settings{Version: CurrentVersion}, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Settings{Version: CurrentVersion}, err
+	}
+	if s.Version == 0 {
+		s.Version = CurrentVersion
+	}
+	if s.Version > CurrentVersion {
+		return s, errors.New("settings were written by a newer version")
+	}
+	if s.Version < CurrentVersion {
+		s = migrate(s)
+	}
+	return s, nil
+}
+
+// migrate is the single place future schema changes are applied, in order.
+func migrate(s Settings) Settings {
+	if s.Version < 1 {
+		s.Version = 1
+	}
+	return s
+}
+
+// Save replaces the settings file atomically: a crash leaves either the old
+// file or the new one, never a partial write.
+func Save(s Settings) error {
+	p, err := path()
+	if err != nil {
+		return err
+	}
+	s.Version = CurrentVersion
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(p), ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}

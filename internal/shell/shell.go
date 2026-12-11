@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"log"
+	"log/slog"
 	"os"
 	"sort"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"gioui.org/app"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -25,6 +27,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/farreljordan/tools/internal/prefs"
 	"github.com/farreljordan/tools/internal/theme"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
@@ -48,9 +51,28 @@ type App struct {
 	ui  *ui.Renderer
 	ops op.Ops
 
-	mode     theme.Mode
-	selected int
-	focus    focusArea
+	mode  theme.Mode
+	selID string
+	focus focusArea
+
+	order         []string
+	hidden        map[string]bool
+	railCollapsed bool
+	railWidth     int
+	railDrag      bool
+	railDragX     int
+	railDragW     int
+	railTag       struct{}
+
+	customizeOpen  bool
+	customizeSel   int
+	custRow        []widget.Clickable
+	custUp         []widget.Clickable
+	custDown       []widget.Clickable
+	customizeScrim widget.Clickable
+
+	collapseClick  widget.Clickable
+	customizeClick widget.Clickable
 
 	railClicks  []widget.Clickable
 	searchClick widget.Clickable
@@ -69,6 +91,8 @@ type App struct {
 	requestContentFocus bool
 	// clearFocus releases the native text focus when the palette closes.
 	clearFocus bool
+	// captured means the active tool owns Escape/Tab/arrows.
+	captured bool
 }
 
 // Run creates the window and blocks until it closes. It must be called on a
@@ -77,6 +101,7 @@ func Run(reg *tool.Registry) error {
 	if reg.Len() == 0 {
 		return fmt.Errorf("shell: no tools registered")
 	}
+	slog.Info("tools starting", "tools", reg.Len())
 	a := newApp(reg)
 	winSize := image.Pt(1000, 700)
 	if s := os.Getenv("TOOLS_SIZE"); s != "" {
@@ -105,17 +130,48 @@ func Run(reg *tool.Registry) error {
 
 func newApp(reg *tool.Registry) *App {
 	a := &App{
-		reg:      reg,
-		mode:     theme.Dark,
-		selected: 0,
-		focus:    focusContent,
+		reg:        reg,
+		mode:       theme.Dark,
+		focus:      focusContent,
 		railClicks: make([]widget.Clickable, reg.Len()),
-		debug:    os.Getenv("TOOLS_METRICS") != "",
+		debug:      os.Getenv("TOOLS_METRICS") != "",
+		hidden:     map[string]bool{},
+		railWidth:  200,
+	}
+	p, perr := prefs.Load()
+	if perr == nil {
+		if p.Theme == "light" {
+			a.mode = theme.Light
+		}
+		if p.RailWidth > 0 {
+			a.railWidth = p.RailWidth
+		}
+		a.railCollapsed = p.RailCollapsed
+		for _, id := range p.ToolHidden {
+			a.hidden[id] = true
+		}
+		a.order = append([]string(nil), p.ToolOrder...)
+	} else {
+		slog.Warn("settings: using defaults", "err", perr)
+	}
+	a.normalizeOrder()
+	if len(a.visibleTools()) == 0 {
+		a.hidden = map[string]bool{}
+	}
+	if vis := a.visibleTools(); len(vis) > 0 {
+		a.selID = vis[0].ID()
 	}
 	a.th = theme.Get(a.mode)
 	a.ui = ui.New(a.th)
 	a.search.init()
 	return a
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 func (a *App) loop(w *app.Window) error {
@@ -162,18 +218,86 @@ func (a *App) Invalidate() {
 }
 
 func (a *App) SelectTool(id string) {
-	for i, t := range a.reg.Tools() {
-		if t.ID() == id {
-			a.selected = i
-			a.Invalidate()
-			return
+	if _, ok := a.reg.Get(id); !ok {
+		return
+	}
+	a.selID = id
+	a.captured = false
+	a.Invalidate()
+}
+
+func (a *App) normalizeOrder() {
+	seen := map[string]bool{}
+	var order []string
+	for _, id := range a.order {
+		if seen[id] {
+			continue
+		}
+		if _, ok := a.reg.Get(id); ok {
+			order = append(order, id)
+			seen[id] = true
+		}
+	}
+	for _, t := range a.reg.Tools() {
+		if !seen[t.ID()] {
+			order = append(order, t.ID())
+		}
+	}
+	a.order = order
+	for id := range a.hidden {
+		if _, ok := a.reg.Get(id); !ok {
+			delete(a.hidden, id)
 		}
 	}
 }
 
+func (a *App) visibleTools() []tool.Tool {
+	out := make([]tool.Tool, 0, len(a.order))
+	for _, id := range a.order {
+		if a.hidden[id] {
+			continue
+		}
+		if t, ok := a.reg.Get(id); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (a *App) savePrefs() {
+	p, err := prefs.Load()
+	if err != nil {
+		p = prefs.Settings{Version: prefs.CurrentVersion}
+	}
+	p.Theme = a.mode.String()
+	p.RailWidth = a.railWidth
+	p.RailCollapsed = a.railCollapsed
+	p.ToolOrder = append([]string(nil), a.order...)
+	p.ToolHidden = p.ToolHidden[:0]
+	for id := range a.hidden {
+		p.ToolHidden = append(p.ToolHidden, id)
+	}
+	if err := prefs.Save(p); err != nil {
+		slog.Warn("settings: save layout", "err", err)
+	}
+}
+
+func (a *App) CaptureKeyboard(on bool) { a.captured = on }
+
+func (a *App) OpenSearch() { a.openSearch(layout.Context{}) }
+
 // ---------------------------------------------------------------------------
 
-func (a *App) tool() tool.Tool { return a.reg.Tools()[a.selected] }
+func (a *App) tool() tool.Tool {
+	if t, ok := a.reg.Get(a.selID); ok {
+		return t
+	}
+	if vis := a.visibleTools(); len(vis) > 0 {
+		a.selID = vis[0].ID()
+		return vis[0]
+	}
+	return a.reg.Tools()[0]
+}
 
 func (a *App) toggleTheme() {
 	if a.mode == theme.Dark {
@@ -183,10 +307,13 @@ func (a *App) toggleTheme() {
 	}
 	a.th = theme.Get(a.mode)
 	a.ui.SetTheme(a.th)
+	a.savePrefs()
 	a.Invalidate()
 }
 
 func (a *App) layout(gtx layout.Context) {
+	event.Op(gtx.Ops, &a.railTag)
+	a.handleRailDrag(gtx)
 	a.handleKeys(gtx)
 	a.search.update(gtx, a)
 	if a.clearFocus {
@@ -215,22 +342,78 @@ func (a *App) layout(gtx layout.Context) {
 	if a.search.open {
 		a.search.palette(gtx, a)
 	}
+	if a.customizeOpen {
+		a.customizeOverlay(gtx)
+	}
+}
+
+func (a *App) railPx(gtx layout.Context) int {
+	if a.railCollapsed {
+		return gtx.Dp(unit.Dp(62))
+	}
+	w := a.railWidth
+	if w < 170 {
+		w = 170
+	}
+	if w > 360 {
+		w = 360
+	}
+	return gtx.Dp(unit.Dp(w))
+}
+
+func (a *App) handleRailDrag(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &a.railTag, Kinds: pointer.Press | pointer.Drag | pointer.Release})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		x := int(e.Position.X)
+		switch e.Kind {
+		case pointer.Press:
+			if !a.railCollapsed && abs(x-a.railPx(gtx)) <= gtx.Dp(6) {
+				a.railDrag = true
+				a.railDragX = x
+				a.railDragW = a.railWidth
+			}
+		case pointer.Drag:
+			if a.railDrag {
+				d := int(float32(x-a.railDragX) / gtx.Metric.PxPerDp)
+				w := a.railDragW + d
+				if w < 170 {
+					w = 170
+				}
+				if w > 360 {
+					w = 360
+				}
+				a.railWidth = w
+			}
+		case pointer.Release:
+			if a.railDrag {
+				a.railDrag = false
+				a.savePrefs()
+			}
+		}
+	}
 }
 
 func (a *App) rail(gtx layout.Context) layout.Dimensions {
-	w := gtx.Dp(a.th.RailWidth)
+	w := a.railPx(gtx)
 	h := gtx.Constraints.Max.Y
-	// A rigid flex child must constrain its own width, otherwise its inner
-	// vertical flex consumes the whole window and leaves nothing for content.
 	gtx.Constraints.Min.X = w
 	gtx.Constraints.Max.X = w
 	rect := image.Rect(0, 0, w, h)
 	ui.Fill(gtx, a.th.Palette.Rail, rect)
-	// Right border.
 	ui.Fill(gtx, a.th.Palette.Border, image.Rect(w-1, 0, w, h))
-
 	semantic.LabelOp("Tools").Add(gtx.Ops)
-	return layout.Inset{Top: unit.Dp(18), Bottom: unit.Dp(14), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	pad := unit.Dp(14)
+	if a.railCollapsed {
+		pad = 9
+	}
+	return layout.Inset{Top: unit.Dp(16), Bottom: unit.Dp(12), Left: pad, Right: pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return a.brand(gtx)
@@ -239,7 +422,7 @@ func (a *App) rail(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return a.searchButton(gtx)
 			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return a.toolList(gtx)
 			}),
@@ -254,50 +437,113 @@ func (a *App) rail(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) brand(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	for a.collapseClick.Clicked(gtx) {
+		a.railCollapsed = !a.railCollapsed
+		a.savePrefs()
+		a.Invalidate()
+	}
+	if a.railCollapsed {
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.logo(gtx, gtx.Dp(unit.Dp(32)))
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.collapseClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(28), gtx.Dp(24)))
+					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return a.ui.Label(gtx, "»", unit.Sp(15), a.th.Palette.Faint, false)
+					})
+					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+					semantic.LabelOp("Expand sidebar").Add(gtx.Ops)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				})
+			}),
+		)
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.ui.Label(gtx, "tools", a.th.Type.Title, a.th.Palette.Fg, false)
+			return a.logo(gtx, gtx.Dp(unit.Dp(32)))
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(32)
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.ui.Label(gtx, "tools", a.th.Type.Large, a.th.Palette.Fg, false)
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = 0
-			return a.ui.Label(gtx, "small things, fast", a.th.Type.Small, a.th.Palette.Faint, false)
+			return a.collapseClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(22), gtx.Dp(24)))
+				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return a.ui.Label(gtx, "«", unit.Sp(15), a.th.Palette.Faint, false)
+				})
+				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+				semantic.LabelOp("Collapse sidebar").Add(gtx.Ops)
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			})
 		}),
 	)
 }
 
+// logo is the product mark: four tiles for the tools that live in the shell.
+func (a *App) logo(gtx layout.Context, size int) layout.Dimensions {
+	gtx.Constraints = layout.Exact(image.Pt(size, size))
+	rect := image.Rectangle{Max: image.Pt(size, size)}
+	ui.RRect(gtx, a.th.Palette.PanelRaised, rect, gtx.Dp(9))
+	ui.Border(gtx, a.th.Palette.Border, rect, gtx.Dp(9), 1)
+	tile := size / 4
+	gap := (size - tile*2) / 3
+	cols := [4]color.NRGBA{
+		a.th.Palette.Accent,
+		a.th.Palette.Accent,
+		a.th.Palette.Accent,
+		a.th.Palette.Faint,
+	}
+	cols[1].A = 0xc0
+	cols[2].A = 0x70
+	for i := 0; i < 4; i++ {
+		x := gap + (i%2)*(tile+gap)
+		y := gap + (i/2)*(tile+gap)
+		ui.RRect(gtx, cols[i], image.Rect(x, y, x+tile, y+tile), gtx.Dp(2))
+	}
+	return layout.Dimensions{Size: rect.Size()}
+}
+
 func (a *App) searchButton(gtx layout.Context) layout.Dimensions {
-	// A real button with a visible label, not an icon-only affordance.
 	for a.searchClick.Clicked(gtx) {
 		a.openSearch(gtx)
 	}
 	return a.searchClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		rect := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(36))}
-		hovered := a.searchClick.Hovered()
+		h := gtx.Dp(36)
+		rect := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, h)}
 		bg := a.th.Palette.Panel
-		if hovered {
+		if a.searchClick.Hovered() {
 			bg = a.th.Palette.PanelRaised
 		}
 		ui.RRect(gtx, bg, rect, gtx.Dp(a.th.RadiusSmall))
 		ui.Border(gtx, a.th.Palette.Border, rect, gtx.Dp(a.th.RadiusSmall), 1)
-		if a.focus == focusRail {
-			// The shortcut is the focus target, highlighted as a hint.
-		}
-		inset := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}
-		d := inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		d := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = h
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return a.ui.SearchIcon(gtx, a.th.Palette.Muted, 16)
 				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(7)}.Layout),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, "Search all tools", a.th.Type.Small, a.th.Palette.Muted, false)
+					if a.railCollapsed {
+						return layout.Dimensions{Size: gtx.Constraints.Min}
+					}
+					return a.ui.Label(gtx, "Search", a.th.Type.Small, a.th.Palette.Muted, false)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if a.railCollapsed {
+						return layout.Dimensions{}
+					}
 					return shortcut(gtx, a.ui, a.th, shortcutLabel())
 				}),
 			)
 		})
-		// Keep the whole row clickable.
 		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
 		semantic.LabelOp("Search all tools").Add(gtx.Ops)
 		semantic.DescriptionOp("Opens the global search palette. Keyboard shortcut: " + shortcutLabel()).Add(gtx.Ops)
@@ -308,48 +554,56 @@ func (a *App) searchButton(gtx layout.Context) layout.Dimensions {
 func (a *App) toolList(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min.Y = 0
 	var children []layout.FlexChild
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Bottom: unit.Dp(6), Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return a.ui.Label(gtx, "TOOLS", a.th.Type.Micro, a.th.Palette.Faint, false)
-		})
-	}))
-	for i := range a.reg.Tools() {
-		i := i
+	if !a.railCollapsed {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.railItem(gtx, i)
+			return layout.Inset{Bottom: unit.Dp(6), Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.ui.Label(gtx, "TOOLS", a.th.Type.Micro, a.th.Palette.Faint, false)
+			})
 		}))
 	}
-	return layout.Flex{Axis: layout.Vertical, Gap: gtx.Dp(unit.Dp(2))}.Layout(gtx, children...)
+	for _, t := range a.visibleTools() {
+		t := t
+		idx := 0
+		for i, cand := range a.reg.Tools() {
+			if cand.ID() == t.ID() {
+				idx = i
+				break
+			}
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.railItem(gtx, t, idx, t.ID() == a.selID)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical, Gap: gtx.Dp(unit.Dp(3))}.Layout(gtx, children...)
 }
 
-func (a *App) railItem(gtx layout.Context, i int) layout.Dimensions {
-	t := a.reg.Tools()[i]
-	sel := i == a.selected
+func (a *App) railItem(gtx layout.Context, t tool.Tool, idx int, sel bool) layout.Dimensions {
 	focused := sel && a.focus == focusRail && !a.search.open
-	for a.railClicks[i].Clicked(gtx) {
-		a.selected = i
+	for a.railClicks[idx].Clicked(gtx) {
+		a.selID = t.ID()
 		a.focus = focusContent
+		a.captured = false
 		a.requestContentFocus = true
 		a.Invalidate()
 	}
-	return a.railClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(unit.Dp(40))
+	return a.railClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		h := gtx.Dp(unit.Dp(38))
 		rect := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, h)}
 		bg := color.NRGBA{}
 		if sel {
 			bg = a.th.Palette.Selection
-		} else if a.railClicks[i].Hovered() {
+		} else if a.railClicks[idx].Hovered() {
 			bg = a.th.Palette.PanelRaised
 		}
 		if bg.A > 0 {
-			ui.RRect(gtx, bg, rect, gtx.Dp(a.th.RadiusSmall))
+			ui.RRect(gtx, bg, rect, gtx.Dp(7))
 		}
 		if focused {
-			ui.FocusRing(gtx, a.th.Palette.Focus, rect, gtx.Dp(a.th.RadiusSmall))
+			ui.FocusRing(gtx, a.th.Palette.Focus, rect, gtx.Dp(7))
 		}
 		func() {
 			defer clip.Rect(rect).Push(gtx.Ops).Pop()
-			layout.Inset{Left: unit.Dp(7), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.Y = h
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -368,8 +622,11 @@ func (a *App) railItem(gtx layout.Context, i int) layout.Dimensions {
 						})
 						return layout.Dimensions{Size: iconRect.Size()}
 					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(9)}.Layout),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if a.railCollapsed {
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						}
 						c := a.th.Palette.Muted
 						if sel {
 							c = a.th.Palette.Fg
@@ -383,51 +640,88 @@ func (a *App) railItem(gtx layout.Context, i int) layout.Dimensions {
 		semantic.LabelOp(t.Name()).Add(gtx.Ops)
 		semantic.DescriptionOp(t.Hint()).Add(gtx.Ops)
 		semantic.SelectedOp(sel).Add(gtx.Ops)
-		semantic.EnabledOp(true).Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Size()}
 	})
 }
 
 func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
-	label := "Light theme"
+	label := "Light"
 	if a.mode == theme.Light {
-		label = "Dark theme"
+		label = "Dark"
 	}
 	for a.themeClick.Clicked(gtx) {
 		a.toggleTheme()
 	}
-	return a.themeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		rect := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(32))}
-		if a.themeClick.Hovered() {
-			ui.RRect(gtx, a.th.Palette.PanelRaised, rect, gtx.Dp(a.th.RadiusSmall))
-		}
-		layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.ThemeIcon(gtx, a.th.Palette.Muted, 16)
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, label, a.th.Type.Small, a.th.Palette.Muted, false)
-				}),
-			)
-		})
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
-		semantic.DescriptionOp("Switches the app between light and dark. Shortcut: " + themeShortcut()).Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Size()}
-	})
+	for a.customizeClick.Clicked(gtx) {
+		a.customizeOpen = true
+		a.customizeSel = 0
+	}
+	if a.railCollapsed {
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.themeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(34), gtx.Dp(30)))
+					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return a.ui.ThemeIcon(gtx, a.th.Palette.Muted, 16)
+					})
+					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+					semantic.LabelOp(label + " mode").Add(gtx.Ops)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.customizeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(34), gtx.Dp(30)))
+					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return a.ui.Label(gtx, "⋯", unit.Sp(16), a.th.Palette.Muted, false)
+					})
+					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+					semantic.LabelOp("Customize sidebar").Add(gtx.Ops)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				})
+			}),
+		)
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return a.themeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = gtx.Dp(30)
+				return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.ui.ThemeIcon(gtx, a.th.Palette.Muted, 15)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(7)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.ui.Label(gtx, label, a.th.Type.Small, a.th.Palette.Muted, false)
+						}),
+					)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.customizeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(28), gtx.Dp(28)))
+				if a.customizeClick.Hovered() {
+					ui.RRect(gtx, a.th.Palette.PanelRaised, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(5))
+				}
+				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return a.ui.Label(gtx, "⋯", unit.Sp(16), a.th.Palette.Muted, false)
+				})
+				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+				semantic.LabelOp("Customize sidebar").Add(gtx.Ops)
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			})
+		}),
+	)
 }
 
 func (a *App) content(gtx layout.Context) layout.Dimensions {
 	rect := image.Rectangle{Max: gtx.Constraints.Max}
 	focused := a.focus == focusContent && !a.search.open
 
-	// Header.
-	headerH := gtx.Dp(unit.Dp(52))
-	a.header(gtx, image.Rect(0, 0, rect.Max.X, headerH))
-
-	body := image.Rect(0, headerH, rect.Max.X, rect.Max.Y)
+	body := image.Rect(0, 0, rect.Max.X, rect.Max.Y)
 	func() {
 		defer clip.Rect(body).Push(gtx.Ops).Pop()
 		gtx.Constraints.Min = body.Size()
@@ -444,11 +738,6 @@ func (a *App) content(gtx layout.Context) layout.Dimensions {
 		})(gtx)
 	}()
 
-	if focused {
-		// A quiet inset focus line makes the active pane unmistakable without
-		// shouting over the tool's own focus ring.
-		ui.Border(gtx, a.th.Palette.Focus, rect.Inset(1), 0, 1)
-	}
 	return layout.Dimensions{Size: rect.Size()}
 }
 
@@ -500,11 +789,19 @@ func shortcut(gtx layout.Context, r *ui.Renderer, th *theme.Theme, label string)
 // handleKeys owns global navigation. Tool-specific keys are read by the tool
 // only when Env.Active is true.
 func (a *App) handleKeys(gtx layout.Context) {
+	if a.customizeOpen {
+		a.handleCustomizeKeys(gtx)
+		return
+	}
 	filters := []event.Filter{
 		key.Filter{Name: "K", Required: key.ModShortcut, Optional: key.ModShift},
 		key.Filter{Name: "L", Required: key.ModShortcut | key.ModShift},
-		key.Filter{Name: key.NameEscape},
-		key.Filter{Name: key.NameTab, Optional: key.ModShift},
+	}
+	if !a.captured || a.search.open {
+		filters = append(filters,
+			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameTab, Optional: key.ModShift},
+		)
 	}
 	if a.search.open {
 		filters = append(filters,
@@ -513,7 +810,7 @@ func (a *App) handleKeys(gtx layout.Context) {
 			key.Filter{Name: key.NameHome},
 			key.Filter{Name: key.NameEnd},
 		)
-	} else if a.focus == focusRail {
+	} else if !a.captured && a.focus == focusRail {
 		filters = append(filters,
 			key.Filter{Name: key.NameUpArrow},
 			key.Filter{Name: key.NameDownArrow},
@@ -555,19 +852,22 @@ func (a *App) handleKeys(gtx layout.Context) {
 				a.requestContentFocus = true
 			} else {
 				a.focus = focusRail
+				a.captured = false
 				gtx.Execute(key.FocusCmd{})
 			}
 		case e.Name == key.NameUpArrow:
 			if a.search.open {
 				a.search.move(-1, a)
 			} else if a.focus == focusRail {
-				a.selected = (a.selected - 1 + a.reg.Len()) % a.reg.Len()
+				a.moveRail(-1)
+				a.captured = false
 			}
 		case e.Name == key.NameDownArrow:
 			if a.search.open {
 				a.search.move(1, a)
 			} else if a.focus == focusRail {
-				a.selected = (a.selected + 1) % a.reg.Len()
+				a.moveRail(1)
+				a.captured = false
 			}
 		case e.Name == key.NameHome:
 			if a.search.open {
@@ -584,4 +884,28 @@ func (a *App) handleKeys(gtx layout.Context) {
 			}
 		}
 	}
+}
+
+func (a *App) moveRail(delta int) {
+	vis := a.visibleTools()
+	if len(vis) == 0 {
+		return
+	}
+	cur := 0
+	for i, t := range vis {
+		if t.ID() == a.selID {
+			cur = i
+			break
+		}
+	}
+	cur = (cur + delta + len(vis)) % len(vis)
+	a.selID = vis[cur].ID()
+}
+
+func shellRectLayout(gtx layout.Context, rect image.Rectangle, w layout.Widget) layout.Dimensions {
+	defer clip.Rect(rect).Push(gtx.Ops).Pop()
+	off := op.Offset(rect.Min).Push(gtx.Ops)
+	defer off.Pop()
+	gtx.Constraints = layout.Exact(rect.Size())
+	return w(gtx)
 }

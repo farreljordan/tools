@@ -1,91 +1,61 @@
 # tools
 
-One small, fast desktop window that hosts the utilities I keep reaching for.
-The container is the product; each tool is a module behind one interface.
+One fast desktop window for small utilities. Go + [Gio](https://gioui.org), GPU-rendered, no webview, no HTML.
 
-**Stack:** Go + [Gio](https://gioui.org) — GPU-rendered, no webview, no HTML.
-**Targets:** macOS and Windows, built on each OS (no cross-compile promise).
-**First tool:** JSON viewer for multiple memory-mapped files.
+The container owns the rail, routing, keyboard focus, light/dark theme and the one global search field (`Cmd/Ctrl+K`). Tools are self-contained modules behind `tool.Tool`; adding one is a folder plus one registration line, and the shell does not change.
 
-![The shell with five registered stub tools](docs/screenshot-dark.png)
+Ships with **JSON** and **Base64**. Five contract stubs (`Text`, `Diff`, `CSV`, `Regex`, `UUID`, `YAML`) exist only behind `-tags stubtools` for the G0 evidence, so the product rail stays clean.
 
-## Why it is shaped this way
+![JSON tool](docs/screenshot-json.png)
+![Base64 tool](docs/screenshot-base64.png)
 
-- **The shell owns navigation and search.** There is one rail, one router, one
-  theme, one keyboard focus model and one search field (`Cmd/Ctrl+K`). Tools
-  hand search results to the shell; a tool cannot draw its own search UI.
-- **Tools are independent modules.** Each lives in `tools/<name>/`, implements
-  `tool.Tool` (name, icon, search provider, root view) and is registered in
-  `tools/registry.go`. Deleting the folder and its one line leaves a working
-  app. The shell never imports a concrete tool.
-- **Large data is not copied.** The JSON tool memory-maps files and parses
-  lazily by byte offsets. It never uses `encoding/json` on a file and never
-  materialises the whole tree.
-- **Idle means idle.** There are no timers, animations or polling loops while
-  the app is quiet. Dead heap is released after a few seconds of inactivity.
+## JSON
 
-## Layout
+- Memory-mapped files, unlimited tabs, whole-file search through the shell.
+- Paste from clipboard (`Ctrl/Cmd+V`), including escaped log payloads: the unescaped form is shown by default, and `E` toggles the escaped source.
+- Ctrl+F searches inside the active document; hits jump and expand ancestors without re-running search.
+- Tree folding at any depth, inline collapsed summaries, node detail (type, bytes, children, depth, path).
+- Edit mode with undo/redo, live validation, format, minify, copy-all, save.
+- `Ctrl/Cmd+S` saves into the app library under `<config>/tools/library/<group>/`; files are grouped by folder, visible in the in-app Library, and can be renamed or deleted.
+- Invalid JSON shows line/column and a highlighted offending byte.
+- 2GB mmap path with bounded child indexing; search jumps use a focus path instead of indexing all preceding siblings.
 
-```
-main.go                    entry point; wires registry into shell
-internal/tool/             Tool, Searcher, Hit, Registry — no UI, no shell
-internal/theme/            the only colours, spacing and type scale
-internal/ui/               shared drawing/text helpers (not shell state)
-internal/shell/            window, rail, routing, focus, the one search field
-tools/registry.go          one line per registered tool
-tools/<name>/              one self-contained tool module per folder
-```
+## Base64
 
-Stage 1 is the shell plus five stub tools. Stage 2 is `tools/json`, the first
-real tool.
+- Encode/decode, URL-safe, line wrap, data URI.
+- PNG/JPEG/GIF input and decoded-image preview.
+- Paste, swap, clear, copy.
 
 ## Run
 
 ```sh
 go run .
-```
-
-Platform build prerequisites are Gio's: on macOS install Xcode command-line
-tools; on Windows a C compiler is not needed for the default Direct3D backend.
-Linux development needs the usual X11/EGL/Wayland headers (see Gio docs).
-
-```sh
-go build -o bin/tools .
 go test ./...
 ```
 
-## Add a tool
+macOS/Windows: build on each OS with the normal Gio prerequisites. Linux dev needs X11/EGL/Wayland headers.
 
-1. Create `tools/mytool/mytool.go` with a type that implements `tool.Tool`.
-2. Add it to the `[]tool.Tool` in `tools/registry.go` (one import, one line).
-3. Done. Nothing in `internal/shell`, the rail, the router or the search field
-   changes.
+## Add/remove a tool
 
-Delete those two things and the app still builds. `scripts/check-modularity.sh`
-proves this on every run.
+1. Create `tools/mytool/` implementing `tool.Tool`.
+2. Add one import + one line in `tools/registry.go`.
+3. Nothing in the shell, rail, router or search changes.
 
-Search: return a `tool.Searcher` from `Search()`. The shell runs it off the UI
-goroutine, cancels it when the query changes, puts hits in the results list and
-calls `Hit.Action` on the UI goroutine when Enter is pressed.
+`scripts/check-modularity.sh` deletes a tool folder and its registration line in a copy and rebuilds.
 
-## Dependencies (and why)
+## State and migrations
 
-| Module | Reason |
-| --- | --- |
-| `gioui.org` | The fixed GPU UI stack. |
-| `golang.org/x/exp/shiny/materialdesign/icons` | Accessible icon data for the search/theme buttons; already in Gio's module graph. |
-
-Everything else in `go.mod` is transitive from Gio. No JSON library, no
-cross-platform mmap library: the JSON tool uses the OS mmap calls directly.
+Preferences (theme, rail width/collapse, tool order/visibility, pane width) live in
+`<config>/tools/settings.json` with an explicit `version`, atomic replace and a single
+`migrate` function. Documents live as plain files so later schema/tool changes cannot
+corrupt them.
 
 ## Gates
 
-Measured, not assumed. See [docs/GATES.md](docs/GATES.md) for commands and raw
-numbers.
+See [docs/GATES.md](docs/GATES.md). G0/G1/G3 pass. G2 streaming first result and jump pass;
+the full cold scan to a record at the very end of 2GB is disk-bound (~20s) and needs a
+persistent index before that specific case can meet 200ms.
 
-| Gate | Status |
-| --- | --- |
-| G0 shell, 5 stubs, idle budget | passing on this machine (app heap 9.8MB, private RSS 57.8MB) |
-| G1 2GB JSON via mmap, expand <1ms | Stage 2 |
-| G2 search 2GB, first hit <200ms | Stage 2 |
-| G3 five files open, no per-file heap | Stage 2 |
+Dependencies: `gioui.org` (fixed stack), `golang.org/x/exp/shiny` (icon data already in
+Gio's graph), `golang.org/x/sys` (mmap/madvise). No JSON library, no SQLite: JSON stays
+mmap + offsets, metadata stays tiny files.

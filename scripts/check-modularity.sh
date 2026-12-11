@@ -13,14 +13,15 @@ cd "$TMP"
 TOOL=${1:-uuid}
 rm -rf "tools/$TOOL"
 # Remove exactly the import line and the registration line for that tool.
-sed -i "/tools\/$TOOL\"/d; /^[[:space:]]*$TOOL\.New(),/d" tools/registry.go
+sed -i "/tools\/$TOOL\"/d; /^[[:space:]]*$TOOL\.New(),/d" tools/stubs_on.go
 
-if grep -q "tools/$TOOL\"" tools/registry.go || grep -q "^[[:space:]]*$TOOL\.New()," tools/registry.go; then
+if grep -q "tools/$TOOL\"" tools/stubs_on.go || grep -q "^[[:space:]]*$TOOL\.New()," tools/stubs_on.go; then
   echo "modularity FAIL: registration line still present"
   exit 1
 fi
 
 go build ./...
-go test ./internal/tool/... ./internal/theme/... ./internal/ui/... ./tools/... -count=1 >/tmp/tools-modularity-test.log
-COUNT=$(grep -c '\.New(),' tools/registry.go)
-echo "modularity PASS: removed tools/$TOOL, built the app and tested remaining packages with $COUNT tools"
+go build -tags stubtools ./...
+go test -tags stubtools ./internal/tool/... ./internal/theme/... ./internal/ui/... -count=1 >/tmp/tools-modularity-test.log
+COUNT=$(grep -c '\.New(),' tools/stubs_on.go)
+echo "modularity PASS: removed tools/$TOOL, built the app and tested remaining packages with $COUNT stub tools"

@@ -80,12 +80,12 @@ func (r *Renderer) LabelMax(gtx layout.Context, txt string, size unit.Sp, col co
 	return l.Layout(gtx)
 }
 
-// Measure returns the width and height of one line of text.
+// Measure returns the width and height of one line of text without drawing it.
 func (r *Renderer) Measure(gtx layout.Context, txt string, size unit.Sp, mono bool) image.Point {
 	m := op.Record(gtx.Ops)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	d := r.Label(gtx, txt, size, color.NRGBA{A: 0xff}, mono)
-	op.Defer(gtx.Ops, m.Stop())
+	_ = m.Stop()
 	return d.Size
 }
 

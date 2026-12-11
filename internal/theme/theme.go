@@ -53,19 +53,19 @@ type Palette struct {
 }
 
 var dark = Palette{
-	Bg:          color.NRGBA{R: 0x14, G: 0x16, B: 0x1a, A: 0xff},
-	Rail:        color.NRGBA{R: 0x0f, G: 0x11, B: 0x15, A: 0xff},
-	Panel:       color.NRGBA{R: 0x1a, G: 0x1d, B: 0x23, A: 0xff},
-	PanelRaised: color.NRGBA{R: 0x21, G: 0x25, B: 0x2d, A: 0xff},
-	Border:      color.NRGBA{R: 0x2e, G: 0x34, B: 0x3e, A: 0xff},
-	BorderSoft:  color.NRGBA{R: 0x23, G: 0x28, B: 0x31, A: 0xff},
-	Fg:          color.NRGBA{R: 0xe9, G: 0xec, B: 0xf1, A: 0xff},
-	Muted:       color.NRGBA{R: 0xa0, G: 0xa9, B: 0xb6, A: 0xff},
-	Faint:       color.NRGBA{R: 0x6d, G: 0x77, B: 0x85, A: 0xff},
-	Accent:      color.NRGBA{R: 0x78, G: 0xab, B: 0xff, A: 0xff},
-	AccentFg:    color.NRGBA{R: 0x0d, G: 0x11, B: 0x18, A: 0xff},
-	Focus:       color.NRGBA{R: 0xff, G: 0xcf, B: 0x6e, A: 0xff},
-	Selection:   color.NRGBA{R: 0x25, G: 0x35, B: 0x4e, A: 0xff},
+	Bg:          color.NRGBA{R: 0x0e, G: 0x10, B: 0x14, A: 0xff},
+	Rail:        color.NRGBA{R: 0x0a, G: 0x0c, B: 0x0f, A: 0xff},
+	Panel:       color.NRGBA{R: 0x15, G: 0x19, B: 0x20, A: 0xff},
+	PanelRaised: color.NRGBA{R: 0x1c, G: 0x22, B: 0x2b, A: 0xff},
+	Border:      color.NRGBA{R: 0x2a, G: 0x31, B: 0x3c, A: 0xff},
+	BorderSoft:  color.NRGBA{R: 0x1e, G: 0x24, B: 0x2d, A: 0xff},
+	Fg:          color.NRGBA{R: 0xef, G: 0xf2, B: 0xf7, A: 0xff},
+	Muted:       color.NRGBA{R: 0x9d, G: 0xa8, B: 0xb8, A: 0xff},
+	Faint:       color.NRGBA{R: 0x68, G: 0x74, B: 0x84, A: 0xff},
+	Accent:      color.NRGBA{R: 0x6e, G: 0xa0, B: 0xff, A: 0xff},
+	AccentFg:    color.NRGBA{R: 0x0a, G: 0x10, B: 0x1a, A: 0xff},
+	Focus:       color.NRGBA{R: 0x8a, G: 0xb4, B: 0xff, A: 0xff},
+	Selection:   color.NRGBA{R: 0x1c, G: 0x2b, B: 0x42, A: 0xff},
 	Success:     color.NRGBA{R: 0x7f, G: 0xd1, B: 0x88, A: 0xff},
 	Warning:     color.NRGBA{R: 0xf0, G: 0xb4, B: 0x5e, A: 0xff},
 	Error:       color.NRGBA{R: 0xf0, G: 0x7a, B: 0x7a, A: 0xff},
@@ -91,8 +91,8 @@ var light = Palette{
 	Faint:       color.NRGBA{R: 0x7a, G: 0x84, B: 0x92, A: 0xff},
 	Accent:      color.NRGBA{R: 0x1d, G: 0x63, B: 0xd8, A: 0xff},
 	AccentFg:    color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-	Focus:       color.NRGBA{R: 0xb4, G: 0x53, B: 0x09, A: 0xff},
-	Selection:   color.NRGBA{R: 0xdc, G: 0xe8, B: 0xfc, A: 0xff},
+	Focus:       color.NRGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff},
+	Selection:   color.NRGBA{R: 0xe4, G: 0xed, B: 0xfd, A: 0xff},
 	Success:     color.NRGBA{R: 0x1a, G: 0x7f, B: 0x37, A: 0xff},
 	Warning:     color.NRGBA{R: 0x92, G: 0x60, B: 0x00, A: 0xff},
 	Error:       color.NRGBA{R: 0xb3, G: 0x23, B: 0x23, A: 0xff},
@@ -131,6 +131,7 @@ var spacing = Spacing{
 type Type struct {
 	Micro  unit.Sp
 	Small  unit.Sp
+	Code   unit.Sp
 	Body   unit.Sp
 	Medium unit.Sp
 	Large  unit.Sp
@@ -139,12 +140,13 @@ type Type struct {
 }
 
 var typeScale = Type{
-	Micro:  10,
+	Micro:  11,
 	Small:  12,
-	Body:   14,
+	Code:   13,
+	Body:   13.5,
 	Medium: 15,
-	Large:  18,
-	Title:  22,
+	Large:  17,
+	Title:  20,
 	Hero:   28,
 }
 
@@ -174,12 +176,12 @@ func newTheme(m Mode) *Theme {
 		Palette:      p,
 		Space:        spacing,
 		Type:         typeScale,
-		RailWidth:    238,
+		RailWidth:    200,
 		RowHeight:    28,
-		ControlSize:  30,
-		Radius:       10,
+		ControlSize:  28,
+		Radius:       8,
 		RadiusSmall:  6,
-		SearchWidth:  720,
+		SearchWidth:  680,
 		SearchHeight: 460,
 	}
 }

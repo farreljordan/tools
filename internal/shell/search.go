@@ -32,11 +32,11 @@ type result struct {
 type searchState struct {
 	open bool
 
-	editor    widget.Editor
+	editor     widget.Editor
 	fieldClick widget.Clickable
-	list      layout.List
-	rows      []widget.Clickable
-	needFocus bool
+	list       layout.List
+	rows       []widget.Clickable
+	needFocus  bool
 
 	mu       sync.Mutex
 	query    string
