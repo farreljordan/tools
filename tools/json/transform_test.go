@@ -323,3 +323,103 @@ func TestExpandAndCollapseAll(t *testing.T) {
 		t.Fatalf("collapsed again rows = %d", n)
 	}
 }
+
+func TestUnescapeTwiceKeepsValidJSON(t *testing.T) {
+	// Valid JSON with an escaped newline in a string. Loose unescaping this
+	// used to turn \n into a literal newline and corrupt the document.
+	tl, _ := pastedTool(t, `{"message":"line1\nline2"}`)
+	gtx := layout.Context{}
+	tl.unescapeInPlace(gtx)
+	tl.unescapeInPlace(gtx)
+	tl.closeRetired()
+	d := tl.Active()
+	if err := d.Err(); err != nil {
+		t.Fatalf("unescape twice made JSON invalid: %v data=%q", err, d.Data())
+	}
+	if string(d.Data()) != `{"message":"line1\nline2"}` {
+		t.Fatalf("document changed: %q", d.Data())
+	}
+}
+
+func TestRedoTreeValueEdit(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":1}`)
+	gtx := layout.Context{}
+	d := tl.Active()
+	kids, _, err := d.EnsureChildren(d.Root(), 10)
+	if err != nil || len(kids) == 0 {
+		t.Fatalf("children: %v %d", err, len(kids))
+	}
+	tl.dirty = true
+	tl.rebuild()
+	tl.selRow = tl.rowIndex(kids[0].Start)
+	tl.valueEd.SetText("2")
+	tl.applyValueEdit(gtx)
+	tl.closeRetired()
+	if got := string(tl.Active().Data()); got != `{"a":2}` {
+		t.Fatalf("edit: %s", got)
+	}
+	tl.undoTransform(gtx)
+	tl.closeRetired()
+	if got := string(tl.Active().Data()); got != `{"a":1}` {
+		t.Fatalf("undo: %s", got)
+	}
+	tl.redoTransform(gtx)
+	tl.closeRetired()
+	if got := string(tl.Active().Data()); got != `{"a":2}` {
+		t.Fatalf("redo: %s", got)
+	}
+}
+
+func TestInspectorValueRefreshesAfterUndo(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":1}`)
+	gtx := layout.Context{}
+	d := tl.Active()
+	kids, _, _ := d.EnsureChildren(d.Root(), 10)
+	tl.dirty = true
+	tl.rebuild()
+	tl.selRow = tl.rowIndex(kids[0].Start)
+	tl.valueEd.SetText("2")
+	tl.applyValueEdit(gtx)
+	tl.closeRetired()
+	row, ok := tl.selectedRow()
+	if !ok {
+		t.Fatal("no selected row")
+	}
+	tl.syncValueEditor(tl.Active(), row)
+	if got := tl.valueEd.Text(); got != "2" {
+		t.Fatalf("before undo value editor = %q", got)
+	}
+	tl.undoTransform(gtx)
+	tl.closeRetired()
+	row, ok = tl.selectedRow()
+	if !ok {
+		t.Fatal("no selected row after undo")
+	}
+	tl.syncValueEditor(tl.Active(), row)
+	if got := tl.valueEd.Text(); got != "1" {
+		t.Fatalf("after undo value editor = %q, tree has %s", got, tl.Active().Data())
+	}
+}
+
+func TestEscapeViewSurvivesRawEditing(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":"x"}`)
+	gtx := layout.Context{}
+	tl.escapeInPlace(gtx)
+	if !tl.Active().escapedView {
+		t.Fatal("escape view did not turn on")
+	}
+	tl.setEditing(gtx, true)
+	if !tl.Active().escapedView {
+		t.Fatal("entering Raw editing turned the escaped view off")
+	}
+	if !tl.editing {
+		t.Fatal("Raw is not editable")
+	}
+	tl.setEditing(gtx, false)
+	if !tl.Active().escapedView {
+		t.Fatal("leaving Raw editing turned the escaped view off")
+	}
+	if got := tl.rawArea.Editor.Text(); !strings.HasPrefix(got, `"{\"a\":\"x\"}"`) {
+		t.Fatalf("Raw did not return to the escaped view: %s", got)
+	}
+}

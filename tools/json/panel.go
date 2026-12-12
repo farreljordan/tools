@@ -140,6 +140,7 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 		{Click: t.btn("a.minify"), Label: "Minify", Shortcut: ui.Key("Shift+M")},
 		{Click: t.btn("a.validate"), Label: "Validate"},
 		{Click: t.btn("a.undo"), Label: "Undo", Shortcut: ui.Key("Z"), Disabled: !t.canUndo(d)},
+		{Click: t.btn("a.redo"), Label: "Redo", Shortcut: ui.Key("Shift+Z"), Disabled: !t.canRedo(d)},
 	}
 	copyLabel := "Copy document"
 	if t.rawView {
@@ -371,10 +372,11 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 // selection changes, without clobbering text the user is typing.
 func (t *Tool) syncValueEditor(d *Document, row Row) {
 	n := row.Node
-	if t.valueFor == n.Start {
+	if t.valueFor == n.Start && t.valueDoc == d {
 		return
 	}
 	t.valueFor = n.Start
+	t.valueDoc = d
 	t.valueErr = ""
 	if n.Kind.container() || n.End > len(d.Data()) || n.End <= n.Start {
 		t.valueEd.SetText("")

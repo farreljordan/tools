@@ -441,13 +441,13 @@ func (t *Tool) deleteLibSelected(gtx layout.Context) {
 	if r.empty {
 		return
 	}
-	if r.group && r.name == libDefault {
-		t.libFolderErr = "Root cannot be deleted"
-		return
-	}
+	def := r.group && isDefaultGroup(r.name)
 	if !t.libConfirmDel {
 		t.libConfirmDel = true
 		t.libFolderErr = ""
+		if def {
+			t.notify("Delete every file in Default? Press Delete again to confirm.", ui.LevelWarning)
+		}
 		return
 	}
 	t.libConfirmDel = false
@@ -456,7 +456,20 @@ func (t *Tool) deleteLibSelected(gtx layout.Context) {
 		t.libFolderErr = err.Error()
 		return
 	}
-	if r.group {
+	if def {
+		entries, rerr := os.ReadDir(dir)
+		err = rerr
+		if err == nil {
+			for _, e := range entries {
+				if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
+					continue
+				}
+				if rerr := os.Remove(filepath.Join(dir, e.Name())); rerr != nil && err == nil {
+					err = rerr
+				}
+			}
+		}
+	} else if r.group {
 		err = os.RemoveAll(filepath.Join(dir, r.name))
 	} else if r.path != "" {
 		err = os.Remove(r.path)
@@ -559,13 +572,6 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	th := env.Theme
 	p := th.Palette
 	sz := gtx.Constraints.Max
-	for t.libScrim.Clicked(gtx) {
-		t.closeLibrary(gtx)
-	}
-	t.libScrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		ui.Fill(gtx, p.Scrim, image.Rectangle{Max: sz})
-		return layout.Dimensions{Size: sz}
-	})
 	saving := t.libMode == 1
 	for t.libNewClick.Clicked(gtx) {
 		t.startNewFolder(gtx)
@@ -601,6 +607,11 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	x := (sz.X - w) / 2
 	y := (sz.Y - h) / 2
 	rect := image.Rect(x, y, x+w, y+h)
+	if t.libScrim.Clicked(gtx, rect) {
+		t.closeLibrary(gtx)
+		return
+	}
+	ui.Fill(gtx, p.Scrim, image.Rectangle{Max: sz})
 	rad := gtx.Dp(12)
 	ui.RRect(gtx, p.Shadow, rect.Add(image.Pt(0, gtx.Dp(4))).Inset(-gtx.Dp(2)), rad+gtx.Dp(2))
 	ui.Box(gtx, rect, rad, p.Panel, p.Border)
@@ -712,6 +723,12 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				})
 			})
 		})
+		if t.hasPendingLibToggle {
+			name := t.pendingLibToggle
+			t.hasPendingLibToggle = false
+			t.libOpen[name] = !t.libOpen[name]
+			t.rebuildLibRows()
+		}
 	}
 
 	// Footer: status on the left, actions on the right.
@@ -730,7 +747,9 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 		}
 		if t.libConfirmDel && !saving {
 			what := trimJSON(sel.name)
-			if sel.group {
+			if sel.group && isDefaultGroup(sel.name) {
+				what = fmt.Sprintf("all %d file(s) in %s", sel.count, sel.name)
+			} else if sel.group {
 				what = fmt.Sprintf("folder %s and its %d file(s)", sel.name, sel.count)
 			}
 			hint, hintCol = "Delete "+what+"? This cannot be undone.", p.Error
@@ -751,7 +770,13 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 		if t.libConfirmDel && !saving {
 			delLabel = "Confirm delete"
 		}
-		canDelete := hasSel && !sel.empty && !(sel.group && sel.name == libDefault)
+		if hasSel && sel.group && isDefaultGroup(sel.name) {
+			delLabel = "Delete all"
+			if t.libConfirmDel && !saving {
+				delLabel = "Confirm delete all"
+			}
+		}
+		canDelete := hasSel && !sel.empty
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(8)}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, hint, th.Type.Small, hintCol, false)
@@ -796,7 +821,10 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 		t.libSel = i
 		t.libConfirmDel = false
 		t.libFolderErr = ""
-		if r.group || click.NumClicks >= 2 {
+		if r.group {
+			t.pendingLibToggle = r.name
+			t.hasPendingLibToggle = true
+		} else if click.NumClicks >= 2 {
 			t.activateLibRow(gtx)
 		} else if t.libMode == 1 {
 			t.saveNameEd.SetText(trimJSON(r.name))

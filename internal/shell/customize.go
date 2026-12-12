@@ -103,13 +103,6 @@ func (a *App) moveTool(i, delta int) {
 func (a *App) customizeOverlay(gtx layout.Context) {
 	th := a.th
 	sz := gtx.Constraints.Max
-	for a.customizeScrim.Clicked(gtx) {
-		a.closeCustomize()
-	}
-	a.customizeScrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		ui.Fill(gtx, th.Palette.Scrim, image.Rectangle{Max: sz})
-		return layout.Dimensions{Size: sz}
-	})
 	w := gtx.Dp(unit.Dp(430))
 	h := gtx.Dp(unit.Dp(60)) + len(a.order)*gtx.Dp(unit.Dp(42)) + gtx.Dp(unit.Dp(42))
 	if h > sz.Y-gtx.Dp(60) {
@@ -118,6 +111,11 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 	x := (sz.X - w) / 2
 	y := (sz.Y - h) / 2
 	rect := image.Rect(x, y, x+w, y+h)
+	if a.customizeScrim.Clicked(gtx, rect) {
+		a.closeCustomize()
+		return
+	}
+	ui.Fill(gtx, th.Palette.Scrim, image.Rectangle{Max: sz})
 	ui.RRect(gtx, th.Palette.Panel, rect, gtx.Dp(12))
 	ui.Border(gtx, th.Palette.Border, rect, gtx.Dp(12), 1)
 	off := op.Offset(rect.Min).Push(gtx.Ops)
@@ -178,23 +176,15 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 						return a.custRow[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return ui.CenterRow(gtx, image.Rectangle{Max: gtx.Constraints.Max}, unit.Dp(2), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										sz := gtx.Dp(16)
-										box := image.Rect(0, 0, sz, sz)
-										ui.RRect(gtx, th.Palette.PanelRaised, box, gtx.Dp(3))
-										ui.Border(gtx, th.Palette.Border, box, gtx.Dp(3), 1)
-										if !a.hidden[id] {
-											ui.Fill(gtx, th.Palette.Accent, box.Inset(3))
-										}
-										return layout.Dimensions{Size: box.Size()}
-									}),
-									layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										c := th.Palette.Fg
 										if a.hidden[id] {
 											c = th.Palette.Faint
 										}
 										return a.ui.Label(gtx, t.Name(), th.Type.Body, c, false)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return a.ui.Switch(gtx, t.Name(), !a.hidden[id], false)
 									}),
 								)
 							})

@@ -46,6 +46,7 @@ type Document struct {
 	// saved yet. history keeps earlier versions (bounded) for Undo.
 	modified bool
 	history  [][]byte
+	future   [][]byte
 	// escapedView shows the document as one escaped JSON string in Raw and
 	// Copy, while the bytes stay JSON so Tree, Pretty, Minify and search keep
 	// working. escapeAt is len(history) when it was turned on, so Undo can
@@ -147,6 +148,24 @@ func (d *Document) Label() string {
 		return d.label
 	}
 	return d.Name
+}
+
+// DisplayName is the user-facing name. Library and disk documents use their
+// real file name; pasted/temporary documents use their label instead of the
+// internal paste-*.json path.
+func (d *Document) DisplayName() string {
+	switch {
+	case d.libraryPath != "":
+		return filepath.Base(d.libraryPath)
+	case d.diskPath != "":
+		return filepath.Base(d.diskPath)
+	case d.label != "":
+		return d.label
+	case d.Name != "":
+		return d.Name
+	default:
+		return filepath.Base(d.Path)
+	}
 }
 
 func (d *Document) Err() error {

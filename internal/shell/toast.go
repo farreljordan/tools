@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -41,6 +42,14 @@ func toastTTL(l ui.Level) time.Duration {
 func (a *App) Notify(msg string, level ui.Level) {
 	if msg == "" {
 		return
+	}
+	switch level {
+	case ui.LevelError:
+		slog.Error("ui", "message", msg)
+	case ui.LevelWarning:
+		slog.Warn("ui", "message", msg)
+	default:
+		slog.Info("ui", "message", msg)
 	}
 	now := time.Now()
 	ttl := toastTTL(level)

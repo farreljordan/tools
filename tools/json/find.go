@@ -84,6 +84,7 @@ func (t *Tool) startFind(gtx layout.Context) {
 		a = min(a, b)
 		t.rawArea.Editor.SetCaret(a, a)
 		t.findInEditorText(true)
+		t.invalidate()
 		return
 	}
 	d := t.Active()

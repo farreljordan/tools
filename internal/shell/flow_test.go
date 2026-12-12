@@ -325,12 +325,15 @@ func TestScrollbarsTooltipsAndSplitters(t *testing.T) {
 
 	// Drag the side panel's edge left: the panel grows.
 	panel, _ := d.find("Inspect", 0)
-	edge := panel.Min.X - 14 // the panel's 14dp inset at 100%
-	before := edge
-	d.drag(image.Pt(edge, 400), image.Pt(edge-120, 400))
+	split, ok := d.find("Resize panel", 0)
+	if !ok {
+		t.Fatalf("no panel splitter: %s", d.labels())
+	}
+	from := image.Pt((split.Min.X+split.Max.X)/2, 400)
+	d.drag(from, from.Sub(image.Pt(120, 0)))
 	after, _ := d.find("Inspect", 0)
 	if after.Min.X >= panel.Min.X {
-		t.Errorf("panel did not grow: Inspect tab x %d -> %d (edge %d)", panel.Min.X, after.Min.X, before)
+		t.Errorf("panel did not grow: Inspect tab x %d -> %d (from %v)", panel.Min.X, after.Min.X, from)
 	}
 	d.shot("panel-resized")
 }
@@ -518,4 +521,59 @@ func TestBase64Flow(t *testing.T) {
 	d.shot("error")
 	d.click("Actions")
 	d.shot("actions")
+}
+
+// TestSplitterAtDeviceScale guards the drag conversion on high-DPI displays
+// (Windows 125/150%, Retina). The driver normally runs at PxPerDp=1.
+func TestSplitterAtDeviceScale(t *testing.T) {
+	runtime.LockOSThread()
+	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
+	dir := "/tmp/hidpi"
+	_ = os.MkdirAll(dir, 0o755)
+	d := newDriver(t, 2000, 1100, theme.Dark, 1, dir, "hidpi")
+	d.pxPerDp = 2
+	d.settle()
+	d.clip = `{"a":1}`
+	d.click("Paste from clipboard")
+	panel, ok := d.find("Inspect", 0)
+	if !ok {
+		t.Fatalf("no Inspect tab: %s", d.labels())
+	}
+	before := panel.Min.X
+	split, ok := d.find("Resize panel", 0)
+	if !ok {
+		t.Fatalf("no panel splitter: %s", d.labels())
+	}
+	from := image.Pt((split.Min.X+split.Max.X)/2, 400)
+	d.drag(from, from.Sub(image.Pt(120, 0)))
+	after, ok := d.find("Inspect", 0)
+	if !ok {
+		t.Fatalf("no Inspect tab after drag: %s", d.labels())
+	}
+	moved := before - after.Min.X
+	if moved < 90 || moved > 150 {
+		t.Fatalf("panel moved %d px for a 120 px drag at PxPerDp=2", moved)
+	}
+}
+
+func TestRailSplitterAtDeviceScale(t *testing.T) {
+	runtime.LockOSThread()
+	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
+	d := newDriver(t, 1400, 900, theme.Dark, 1, t.TempDir(), "hidpirail")
+	d.pxPerDp = 2
+	d.settle()
+	before, ok := d.find("Search", 0)
+	if !ok {
+		t.Fatalf("no search: %s", d.labels())
+	}
+	d.drag(image.Pt(400, 450), image.Pt(520, 450))
+	after, ok := d.find("Search", 0)
+	if !ok {
+		t.Fatalf("no search after: %s", d.labels())
+	}
+	t.Logf("search x %d -> %d", before.Min.X, after.Min.X)
+	moved := (after.Max.X - after.Min.X) - (before.Max.X - before.Min.X)
+	if moved < 80 {
+		t.Fatalf("rail did not follow drag: %v -> %v (width +%d)", before, after, moved)
+	}
 }

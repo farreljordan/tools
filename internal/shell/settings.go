@@ -3,8 +3,11 @@ package shell
 import (
 	"fmt"
 	"image"
+	"io"
 	"math"
+	"strings"
 
+	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -12,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/farreljordan/tools/internal/logging"
 	"github.com/farreljordan/tools/internal/theme"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
@@ -103,6 +107,7 @@ func (a *App) settingsSections() []settingsSection {
 			return a.ui.Button(gtx, c, ui.ButtonStyle{Label: "Customize…", Compact: true})
 		})
 	}}}
+	secs = append(secs, settingsSection{id: "logs", title: "Diagnostics", extra: a.logsSection})
 	for _, t := range a.reg.Tools() {
 		if c, ok := t.(tool.Configurable); ok {
 			if items := c.Settings(); len(items) > 0 {
@@ -247,4 +252,50 @@ func (a *App) settingControl(gtx layout.Context, section string, it tool.Setting
 			})
 		})
 	}
+}
+
+// logsSection shows where the app writes its log and lets the user copy or
+// open it without hunting through the OS config folders.
+func (a *App) logsSection(gtx layout.Context) layout.Dimensions {
+	th := a.th
+	p := th.Palette
+	logPath := logging.Path()
+	copyBtn := a.settings.btn("logs.copy")
+	openBtn := a.settings.btn("logs.open")
+	for copyBtn.Clicked(gtx) {
+		if logPath == "" {
+			a.Notify("Log path is unavailable", ui.LevelError)
+			continue
+		}
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(logPath))})
+		a.Notify("Copied log path", ui.LevelSuccess)
+	}
+	for openBtn.Clicked(gtx) {
+		if err := logging.Reveal(); err != nil {
+			a.Notify("Could not open logs: "+err.Error(), ui.LevelError)
+		}
+	}
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.settingRow(gtx, "Log file", "Errors and UI messages are appended here. Copy the path and send the file when reporting a problem.", func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Gap: gtx.Dp(6)}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.ui.Button(gtx, copyBtn, ui.ButtonStyle{Label: "Copy path", Compact: true})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.ui.Button(gtx, openBtn, ui.ButtonStyle{Label: "Open folder", Compact: true, Variant: ui.BtnSecondary})
+						}),
+					)
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if logPath == "" {
+					return a.ui.Label(gtx, "Log path unavailable", th.Type.Small, p.Error, false)
+				}
+				return a.ui.LabelMax(gtx, logPath, th.Type.Small, p.Faint, true, 2)
+			}),
+		)
+	})
 }

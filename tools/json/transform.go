@@ -91,7 +91,11 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	nd.escapedSource = escaped
 	nd.modified = true
 	nd.history = old.history
+	nd.future = old.future
 	nd.escapedView, nd.escapeAt = old.escapedView, old.escapeAt
+	if record {
+		nd.future = nil
+	}
 	if record && old.Size() <= historyBytes {
 		nd.history = append(append([][]byte(nil), old.history...), append([]byte(nil), old.Data()...))
 		if len(nd.history) > historyLimit {
@@ -118,6 +122,8 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	}
 	t.mu.Unlock()
 	t.retire(old)
+	t.hlQuery = ""
+	t.matchSel = [2]int{}
 	t.dirty = true
 	t.rebuild()
 	// Reload Raw from the new bytes so the editor and the tree agree.
@@ -213,8 +219,19 @@ func (t *Tool) unescapeInPlace(gtx layout.Context) {
 	}
 	payload, _, was := normalizePaste(src)
 	if !was {
-		// Not cleanly escaped JSON, but quotes or escapes can still be
-		// removed: do it and let the user finish the fix in Raw.
+		// Already valid JSON: never run the loose decoder over it, because
+		// decoding \n inside a JSON string changes the document into
+		// something that is no longer valid JSON.
+		if validate(src) == nil {
+			if d.EscapedSource() != nil {
+				t.notify("Already unescaped · use Escape to turn it back into a string", ui.LevelInfo)
+			} else {
+				t.notify("Nothing to unescape · this is plain JSON", ui.LevelInfo)
+			}
+			return
+		}
+		// Not valid JSON; quotes or escapes can still be removed. Do it and
+		// let the user finish the fix in Raw.
 		if out, changed := unescapeLoose(src); changed && d.EscapedSource() == nil {
 			orig := append([]byte(nil), src...)
 			if err := t.replaceData(out, orig, nil, true); err != nil {
@@ -263,6 +280,7 @@ func (t *Tool) escapeInPlace(gtx layout.Context) {
 		t.notify("Already escaped · Copy to use it, Unescape to turn it off", ui.LevelInfo)
 		return
 	}
+	// Apply pending Raw edits first: Escape must never silently discard them.
 	if !t.commitRaw() {
 		return
 	}
@@ -285,13 +303,17 @@ func (t *Tool) escapeInPlace(gtx layout.Context) {
 
 // setEscapedView turns the escaped presentation on or off and reloads Raw.
 func (t *Tool) setEscapedView(d *Document, on bool) {
+	wasEditing := t.editing
 	d.escapedView = on
 	if on {
 		d.escapeAt = len(d.history)
+		// Escape is a presentation command: show the escaped string now.
+		wasEditing = false
 	}
-	t.editing = false
+	t.editing = wasEditing
 	t.rawEscaped = false
 	t.loadRawBuffer(d)
+	t.rawArea.Editor.ReadOnly = !t.editing
 	t.invalidate()
 }
 
@@ -377,7 +399,7 @@ func (t *Tool) undoTransform(gtx layout.Context) {
 	}
 	prev := d.history[len(d.history)-1]
 	rest := d.history[:len(d.history)-1]
-	d.history = rest
+	current := append([]byte(nil), d.Data()...)
 	// Keep folds open across the undo: offsets outside the changed span
 	// map straight across.
 	if err := t.replaceData(prev, nil, diffRemap(d.Data(), prev), false); err != nil {
@@ -386,11 +408,42 @@ func (t *Tool) undoTransform(gtx layout.Context) {
 	}
 	if nd := t.Active(); nd != nil {
 		nd.history = rest
+		nd.future = append(append([][]byte(nil), d.future...), current)
+		if len(nd.future) > historyLimit {
+			nd.future = nd.future[len(nd.future)-historyLimit:]
+		}
 		if len(rest) == 0 && nd.libraryPath == "" && nd.diskPath == "" {
 			nd.modified = false
 		}
 	}
 	t.notify("Undone", ui.LevelSuccess)
+}
+
+// redoTransform restores a version that Undo moved to the future stack.
+func (t *Tool) redoTransform(gtx layout.Context) {
+	d := t.Active()
+	if d == nil {
+		return
+	}
+	if len(d.future) == 0 {
+		t.notify("Nothing to redo", ui.LevelInfo)
+		return
+	}
+	next := d.future[len(d.future)-1]
+	rest := d.future[:len(d.future)-1]
+	current := append([]byte(nil), d.Data()...)
+	if err := t.replaceData(next, nil, diffRemap(d.Data(), next), false); err != nil {
+		t.notify("Redo failed: "+err.Error(), ui.LevelError)
+		return
+	}
+	if nd := t.Active(); nd != nil {
+		nd.future = rest
+		nd.history = append(append([][]byte(nil), d.history...), current)
+		if len(nd.history) > historyLimit {
+			nd.history = nd.history[len(nd.history)-historyLimit:]
+		}
+	}
+	t.notify("Redone", ui.LevelSuccess)
 }
 
 // applyValueEdit replaces the selected value in Tree mode. Strings are edited
@@ -453,6 +506,7 @@ func (t *Tool) applyValueEdit(gtx layout.Context) {
 	}
 	t.valueErr = ""
 	t.valueFor = -1
+	t.valueDoc = nil
 	if i := t.rowIndex(start); i >= 0 {
 		t.selRow = i
 	}

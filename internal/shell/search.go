@@ -286,16 +286,7 @@ func (a *App) paletteWidth(gtx layout.Context) int {
 
 // palette draws the only search UI in the app.
 func (s *searchState) palette(gtx layout.Context, a *App) {
-	// Scrim.
-	for a.scrimClick.Clicked(gtx) {
-		a.closeSearch(gtx)
-	}
-	a.scrimClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		sz := gtx.Constraints.Max
-		ui.Fill(gtx, a.th.Palette.Scrim, image.Rectangle{Max: sz})
-		return layout.Dimensions{Size: sz}
-	})
-
+	// Scrim: dismiss only outside the palette, so result clicks stay result clicks.
 	w := a.paletteWidth(gtx)
 	availH := gtx.Constraints.Max.Y - gtx.Dp(unit.Dp(120))
 	h := gtx.Dp(a.th.SearchHeight)
@@ -307,15 +298,21 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 	}
 	x := (gtx.Constraints.Max.X - w) / 2
 	y := gtx.Dp(unit.Dp(72))
+	panel := image.Rect(x, y, x+w, y+h)
+	if a.scrimClick.Clicked(gtx, panel) {
+		a.closeSearch(gtx)
+		return
+	}
+	ui.Fill(gtx, a.th.Palette.Scrim, image.Rectangle{Max: gtx.Constraints.Max})
 
 	off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 	defer off.Pop()
 	gtx.Constraints.Min = image.Pt(w, h)
 	gtx.Constraints.Max = image.Pt(w, h)
 
-	panel := image.Rectangle{Max: image.Pt(w, h)}
-	ui.RRect(gtx, a.th.Palette.Panel, panel, gtx.Dp(12))
-	ui.Border(gtx, a.th.Palette.Border, panel, gtx.Dp(12), 1)
+	box := image.Rectangle{Max: image.Pt(w, h)}
+	ui.RRect(gtx, a.th.Palette.Panel, box, gtx.Dp(12))
+	ui.Border(gtx, a.th.Palette.Border, box, gtx.Dp(12), 1)
 
 	// Field.
 	fieldH := gtx.Dp(unit.Dp(54))

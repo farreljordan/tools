@@ -5,6 +5,7 @@ import (
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 )
@@ -17,9 +18,12 @@ import (
 // The hit strip is registered without an offset op, so pointer positions are
 // in the caller's coordinates and stay stable while the edge moves.
 type Splitter struct {
+	Label    string
 	Dragging bool
 	hovered  bool
 	pressX   float32
+	startPx  float32
+	pxPerDp  float32
 	startW   int
 }
 
@@ -47,11 +51,19 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 				s.Dragging = true
 				s.pressX = e.Position.X
 				s.startW = cur
+				// Capture the metric at press time. A DPI change in the middle
+				// of a drag (moving between monitors) must not rescale the
+				// amount already dragged.
+				s.pxPerDp = gtx.Metric.PxPerDp
+				if s.pxPerDp <= 0 {
+					s.pxPerDp = 1
+				}
+				s.startPx = float32(cur) * s.pxPerDp
 			}
 		case pointer.Drag:
 			if s.Dragging {
-				d := int((e.Position.X - s.pressX) / gtx.Metric.PxPerDp)
-				w = s.startW + sign*d
+				px := s.startPx + float32(sign)*(e.Position.X-s.pressX)
+				w = int(px/s.pxPerDp + 0.5)
 				changed = true
 			}
 		case pointer.Release, pointer.Cancel:
@@ -80,9 +92,12 @@ func (r *Renderer) Splitter(gtx layout.Context, s *Splitter, x, y0, y1 int) {
 		col = p.Accent
 	}
 	RRect(gtx, col, grip, gw/2)
-	half := gtx.Dp(4)
+	half := gtx.Dp(6)
 	area := clip.Rect(image.Rect(x-half, y0, x+half, y1)).Push(gtx.Ops)
 	pointer.CursorColResize.Add(gtx.Ops)
 	event.Op(gtx.Ops, s)
+	if s.Label != "" {
+		semantic.LabelOp(s.Label).Add(gtx.Ops)
+	}
 	area.Pop()
 }

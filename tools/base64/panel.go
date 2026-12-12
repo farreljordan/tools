@@ -3,6 +3,7 @@ package base64
 import (
 	"image"
 
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
@@ -58,7 +59,30 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 			for c.Clicked(gtx) {
 				*on = !*on
 			}
-			return env.UI.ToggleRow(gtx, c, label, hint, *on)
+			return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if c.Hovered() {
+					pointerCursor(gtx)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Fg, false)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if hint == "" {
+									return layout.Dimensions{}
+								}
+								return env.UI.Label(gtx, hint, th.Type.Micro, th.Palette.Faint, false)
+							}),
+						)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Switch(gtx, label, *on, c.Hovered())
+					}),
+				)
+			})
 		}
 	}
 	encoding := func(gtx layout.Context) layout.Dimensions {
@@ -133,7 +157,7 @@ func (t *Tool) actionSections(env tool.Env) []layout.Widget {
 		}),
 		group("MORE", []act{
 			{"copy", "Copy output", ui.Key("Shift+C"), ui.BtnSecondary, true, t.copy},
-			{"image", "Open image", ui.Key("I"), ui.BtnSecondary, false, func(layout.Context) { t.openImageBar() }},
+			{"image", "Open image", ui.Key("I"), ui.BtnSecondary, false, func(gtx layout.Context) { t.toggleImageBar(gtx) }},
 			{"clear", "Clear", "", ui.BtnDanger, false, func(layout.Context) { t.clear() }},
 		}),
 	}
@@ -170,3 +194,5 @@ func (t *Tool) Settings() []tool.Setting {
 		}},
 	}
 }
+
+func pointerCursor(gtx layout.Context) { pointer.CursorPointer.Add(gtx.Ops) }

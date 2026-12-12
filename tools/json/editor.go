@@ -52,7 +52,7 @@ func (t *Tool) loadRawBuffer(d *Document) {
 	case t.rawEscaped && t.escapedSrc:
 		text = string(d.EscapedSource())
 		t.editing = false
-	case d.escapedView && d.Size() <= transformLimit:
+	case d.escapedView && !t.editing && d.Size() <= transformLimit:
 		out, _ := escapeString(d.Data())
 		text = string(out)
 		t.editing = false
@@ -113,26 +113,16 @@ func (t *Tool) setEditing(gtx layout.Context, on bool) {
 		return
 	}
 	if on {
-		if d.escapedView {
-			// Editing works on the JSON; the escaped view comes back with
-			// Escape.
-			d.escapedView = false
-			t.rawDocID = 0
-			t.notify("Editing the JSON · press Escape again when done", ui.LevelInfo)
-		}
+		t.editing = true
 		if !t.rawView {
 			t.rawView = true
+		}
+		// Editing always edits the JSON bytes. An escaped view is a
+		// presentation mode: it stays on and comes back when editing ends.
+		if d.escapedView || t.rawEscaped || t.rawDocID != d.ID {
 			t.rawEscaped = false
 			t.loadRawBuffer(d)
 		}
-		if t.rawEscaped {
-			t.rawEscaped = false
-			t.loadRawBuffer(d)
-		}
-		if t.rawDocID != d.ID {
-			t.loadRawBuffer(d)
-		}
-		t.editing = true
 		t.rawArea.Editor.ReadOnly = false
 		if t.host != nil {
 			t.host.CaptureKeyboard(true)
@@ -143,7 +133,11 @@ func (t *Tool) setEditing(gtx layout.Context, on bool) {
 			return
 		}
 		t.editing = false
-		t.rawArea.Editor.ReadOnly = true
+		if nd := t.Active(); nd != nil && nd.escapedView {
+			t.loadRawBuffer(nd)
+		} else {
+			t.rawArea.Editor.ReadOnly = true
+		}
 		gtx.Execute(key.FocusCmd{})
 		if t.host != nil {
 			t.host.CaptureKeyboard(false)
@@ -291,18 +285,26 @@ func (t *Tool) canUndo(d *Document) bool {
 	return d != nil && (len(d.history) > 0 || d.escapedView)
 }
 
-// undoAction is the Undo button and Cmd/Ctrl+Z (Shift for redo).
+func (t *Tool) canRedo(d *Document) bool {
+	if t.rawView && t.editing && len(t.redoStack) > 0 {
+		return true
+	}
+	return d != nil && len(d.future) > 0
+}
+
+// undoAction is the Undo/Redo button and Cmd/Ctrl+Z (Shift for redo).
 func (t *Tool) undoAction(gtx layout.Context, redo bool) {
 	if t.rawView && t.editing {
 		if redo {
-			t.redo()
-			return
-		}
-		if t.undo() {
+			if t.redo() {
+				return
+			}
+		} else if t.undo() {
 			return
 		}
 	}
 	if redo {
+		t.redoTransform(gtx)
 		return
 	}
 	t.undoTransform(gtx)
@@ -426,6 +428,10 @@ func (t *Tool) rawState(d *Document) (string, ui.Level) {
 		return t.errLabel, ui.LevelError
 	case t.rawEscaped:
 		return "Original escaped text · read-only", ui.LevelWarning
+	case t.editing && d.escapedView && t.editDirty:
+		return "Edited JSON · escaped view stays on · applies on Tree, Save or transform", ui.LevelWarning
+	case t.editing && d.escapedView:
+		return "Editing JSON · escaped view stays on", ui.LevelSuccess
 	case t.editing && t.editDirty:
 		return "Edited · applies on Tree, Save or any transform", ui.LevelWarning
 	case t.editing:

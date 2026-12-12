@@ -73,7 +73,7 @@ type Tool struct {
 	menuOpen   bool
 	menuSel    int
 	menuClicks []widget.Clickable
-	menuScrim  widget.Clickable
+	menuScrim  ui.Scrim
 	menuList   widget.List
 
 	renameBar    bool
@@ -89,22 +89,24 @@ type Tool struct {
 
 	saveErr string
 
-	libraryOpen    bool
-	libMode        int
-	libGroups      []libGroup
-	libOpen        map[string]bool
-	libSel         int
-	libClicks      []widget.Clickable
-	libRows        []libRow
-	libList        widget.List
-	libScrim       widget.Clickable
-	libNewFolder   bool
-	libFolderEd    widget.Editor
-	libFolderFocus bool
-	libFolderErr   string
-	libConfirmDel  bool
-	libNewClick    widget.Clickable
-	libDeleteClick widget.Clickable
+	libraryOpen         bool
+	libMode             int
+	libGroups           []libGroup
+	libOpen             map[string]bool
+	libSel              int
+	libClicks           []widget.Clickable
+	libRows             []libRow
+	libList             widget.List
+	libScrim            ui.Scrim
+	libNewFolder        bool
+	libFolderEd         widget.Editor
+	libFolderFocus      bool
+	libFolderErr        string
+	libConfirmDel       bool
+	libNewClick         widget.Clickable
+	libDeleteClick      widget.Clickable
+	pendingLibToggle    string
+	hasPendingLibToggle bool
 
 	rawView         bool
 	rawEscaped      bool
@@ -179,12 +181,14 @@ type Tool struct {
 	detailSplit ui.Splitter
 
 	// Inline value editing in the Inspect panel (Tree mode).
-	valueEd   widget.Editor
-	ie        inlineEdit // inline key/value field in the tree
-	ieEd      widget.Editor
-	iePending int
-	valueErr  string
-	valueFor  int // node start the editor was loaded for; -1 = none
+	valueEd      widget.Editor
+	ie           inlineEdit // inline key/value field in the tree
+	ieEd         widget.Editor
+	iePending    int
+	valueErr     string
+	valueFor     int // node start the editor was loaded for; -1 = none
+	valueDoc     *Document
+	measureCache map[string]int
 
 	// startOpen shows the paste-first New tab page even when documents are
 	// open; it is the page behind the tab strip's + button.
@@ -224,7 +228,8 @@ func (t *Tool) btn(id string) *widget.Clickable {
 }
 
 func New(initial ...string) *Tool {
-	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true, nextID: 1}
+	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true, nextID: 1, measureCache: map[string]int{}}
+	t.detailSplit.Label = "Resize panel"
 	t.list.Axis = layout.Vertical
 	t.pathEd.SingleLine = true
 	t.pathEd.Submit = true

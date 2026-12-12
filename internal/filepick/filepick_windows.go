@@ -16,10 +16,22 @@ func command(title string, f Filter) (*exec.Cmd, error) {
 		}
 		filter = f.Name + "|" + strings.Join(pats, ";") + "|" + filter
 	}
+	initial := "[Environment]::GetFolderPath('MyDocuments')"
+	if f.Name == "Images" {
+		initial = "[Environment]::GetFolderPath('MyPictures')"
+	}
 	script := "Add-Type -AssemblyName System.Windows.Forms;" +
+		"Add-Type @'\nusing System.Runtime.InteropServices;\npublic class DpiHelper { [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); }\n'@;" +
+		"[DpiHelper]::SetProcessDPIAware() | Out-Null;" +
+		"[System.Windows.Forms.Application]::EnableVisualStyles();" +
 		"$d = New-Object System.Windows.Forms.OpenFileDialog;" +
 		"$d.Title = " + ps(title) + ";" +
 		"$d.Filter = " + ps(filter) + ";" +
+		"$d.InitialDirectory = " + initial + ";" +
+		"$d.RestoreDirectory = $true;" +
+		"$d.AutoUpgradeEnabled = $true;" +
+		"$d.CheckFileExists = $true;" +
+		"$d.DereferenceLinks = $true;" +
 		"if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) } else { exit 1 }"
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", script)
 	// The app is a GUI build: keep PowerShell's console window from flashing.

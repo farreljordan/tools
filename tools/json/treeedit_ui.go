@@ -113,6 +113,7 @@ func (t *Tool) applyTreeEdit(e spliceEdit, parent *Node, msg string) bool {
 	t.selRow = min(max(t.selRow, 0), max(len(t.rows)-1, 0))
 	t.scrollSelected()
 	t.valueFor = -1
+	t.valueDoc = nil
 	if msg != "" {
 		t.notify(msg, ui.LevelSuccess)
 	}
@@ -416,6 +417,7 @@ func (t *Tool) inlineField(gtx layout.Context, env tool.Env, x, maxX, h int) {
 			t.iePending = ieCommit
 		case widget.ChangeEvent:
 			t.ie.err = ""
+			t.hlQuery = ""
 		}
 	}
 	if t.ie.focusReq {

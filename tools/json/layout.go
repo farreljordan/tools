@@ -186,17 +186,13 @@ func (t *Tool) panelWidth(gtx layout.Context, W int) int {
 		return 0
 	}
 	w := gtx.Dp(unit.Dp(t.detailW))
-	minW := gtx.Dp(unit.Dp(204))
-	minMain := gtx.Dp(unit.Dp(300))
-	if w > W-minMain {
-		w = W - minMain
-	}
-	if w > W/2 {
-		w = W / 2
-	}
-	if w < minW {
-		w = minW
-	}
+	// At high device scales the dp minimums can exceed the physical width.
+	// Keep both panes usable: the panel gets at most a third, and the main
+	// pane always keeps at least half the content.
+	minW := min(gtx.Dp(unit.Dp(204)), W/3)
+	minMain := min(gtx.Dp(unit.Dp(300)), W/2)
+	maxW := max(minW, W-minMain)
+	w = min(max(w, minW), maxW)
 	return w
 }
 
@@ -387,6 +383,9 @@ func (t *Tool) tabsBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 }
 
 func (t *Tool) selectTab(i int) {
+	if !t.commitRaw() {
+		return
+	}
 	t.mu.Lock()
 	if i >= 0 && i < len(t.docs) {
 		t.active = i
@@ -395,6 +394,7 @@ func (t *Tool) selectTab(i int) {
 	t.startOpen = false
 	t.selRow = 0
 	t.valueFor = -1
+	t.valueDoc = nil
 	t.dirty = true
 	t.rebuild()
 	t.invalidate()
@@ -445,6 +445,9 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 	for t.btn("tb.undo").Clicked(gtx) {
 		t.undoAction(gtx, false)
 	}
+	for t.btn("tb.redo").Clicked(gtx) {
+		t.undoAction(gtx, true)
+	}
 	for t.btn("tb.expandAll").Clicked(gtx) {
 		t.foldAll(gtx, true)
 	}
@@ -478,6 +481,7 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 	expandSt := ui.ButtonStyle{Label: "Expand all", Compact: compact, Variant: ui.BtnGhost, Icon: ui.IconExpandAll, IconOnly: true}
 	collapseSt := ui.ButtonStyle{Label: "Collapse all", Compact: compact, Variant: ui.BtnGhost, Icon: ui.IconCollapseAll, IconOnly: true}
 	undoSt := ui.ButtonStyle{Label: "Undo", Shortcut: ui.Key("Z"), Compact: compact, Variant: ui.BtnGhost, Disabled: !t.canUndo(d), Icon: ui.IconUndo, IconOnly: true}
+	redoSt := ui.ButtonStyle{Label: "Redo", Shortcut: ui.Key("Shift+Z"), Compact: compact, Variant: ui.BtnGhost, Disabled: !t.canRedo(d), Icon: ui.IconRedo, IconOnly: true}
 	findSt := ui.ButtonStyle{Label: "Find", Shortcut: ui.Key("F"), Compact: compact, Variant: ui.BtnGhost, Icon: ui.IconSearch, IconOnly: true}
 	saveSt := ui.ButtonStyle{Label: "Save", Compact: compact, Icon: ui.IconSave}
 	copySt := ui.ButtonStyle{Label: "Copy", Compact: compact, Variant: ui.BtnPrimary, Icon: ui.IconCopy}
@@ -511,6 +515,9 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 		}},
 		{Prio: 5, Width: u.ButtonWidth(gtx, undoSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, t.btn("tb.undo"), undoSt)
+		}},
+		{Prio: 5, Width: u.ButtonWidth(gtx, redoSt), GapL: gtx.Dp(2), Draw: func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, t.btn("tb.redo"), redoSt)
 		}},
 	}
 	rightItems := []ui.ToolbarItem{
@@ -819,6 +826,7 @@ func (t *Tool) handleKeys(gtx layout.Context) {
 			}
 			if e, ok := ev.(key.Event); ok && e.State == key.Press {
 				t.valueFor = -1
+				t.valueDoc = nil
 				t.valueErr = ""
 				gtx.Execute(key.FocusCmd{})
 			}

@@ -304,10 +304,18 @@ func (t *Tool) measure(gtx layout.Context, env tool.Env, s string) int {
 	if s == "" {
 		return 0
 	}
+	key := fmt.Sprintf("%.2f/%d/%s", gtx.Metric.PxPerSp, len(s), s)
+	if w, ok := t.measureCache[key]; ok {
+		return w
+	}
 	m := op.Record(gtx.Ops)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Dp(unit.Dp(18)))}
 	d := env.UI.Label(gtx, s, env.Theme.Type.Code, color.NRGBA{}, true)
 	m.Stop()
+	if len(t.measureCache) > 8192 {
+		t.measureCache = map[string]int{}
+	}
+	t.measureCache[key] = d.Size.X
 	return d.Size.X
 }
 
@@ -523,6 +531,9 @@ func (t *Tool) expandOrChild() {
 }
 
 func (t *Tool) switchTab(delta int) {
+	if !t.commitRaw() {
+		return
+	}
 	t.mu.Lock()
 	n := len(t.docs)
 	if n == 0 {

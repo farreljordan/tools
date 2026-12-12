@@ -37,9 +37,10 @@ keyboard focus, global search and toasts; each tool is a small module behind
    saves Library documents in place, and writes files opened from disk back to
    their original path.
 
-Undo (`Cmd/Ctrl+Z`) steps back through Raw typing (grouped by pauses) and recent
-document changes; `Cmd/Ctrl+Shift+Z` redoes Raw typing. Every action reports in
-a bottom-right toast; errors never take focus.
+Undo (`Cmd/Ctrl+Z`) steps back through Raw typing (grouped by pauses), tree
+edits, and recent document changes; `Cmd/Ctrl+Shift+Z` redoes them. Every
+action reports in a bottom-right toast; errors never take focus. The toast and
+error text are also written to the app log.
 
 ### Views and layout
 
@@ -96,6 +97,14 @@ view, Raw editable; Base64: alphabet, wrapping, line numbers). Text size is
 also available from the rail footer stepper: 80%, 90%, 100%, 110%, 125%.
 
 ![Settings](docs/screenshot-settings.png)
+
+### Logs
+
+The app writes to `<config>/tools/logs/tools.log` (or
+`TOOLS_CONFIG_DIR/logs/tools.log`). Settings → Diagnostics shows the exact path
+with *Copy path* and *Open folder*, so a broken run can be sent to an agent
+without hunting through the OS. Panics, UI errors and tool notifications are
+recorded there.
 
 ## Build and run
 

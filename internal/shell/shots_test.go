@@ -52,6 +52,8 @@ type driver struct {
 	dir    string
 	tag    string
 	ptime  time.Duration
+	// pxPerDp simulates a Windows/Retina device scale. Zero means 1.
+	pxPerDp float32
 }
 
 func newDriver(t *testing.T, w, h int, mode theme.Mode, scale float64, dir, tag string) *driver {
@@ -78,9 +80,13 @@ func newDriver(t *testing.T, w, h int, mode theme.Mode, scale float64, dir, tag 
 
 func (d *driver) frame() {
 	d.ops.Reset()
+	px := d.pxPerDp
+	if px == 0 {
+		px = 1
+	}
 	gtx := layout.Context{
 		Ops:         &d.ops,
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Metric:      unit.Metric{PxPerDp: px, PxPerSp: px},
 		Constraints: layout.Exact(d.size),
 		Now:         time.Now(),
 		Locale:      system.Locale{Language: "en", Direction: system.LTR},

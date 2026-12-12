@@ -9,12 +9,24 @@ import (
 	"log"
 	"os"
 
+	"github.com/farreljordan/tools/internal/logging"
 	"github.com/farreljordan/tools/internal/shell"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/tools"
 )
 
 func main() {
+	if err := logging.Init(); err != nil {
+		log.Printf("logging unavailable: %v", err)
+	} else {
+		defer logging.Close()
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logging.Panic(r)
+			panic(r)
+		}
+	}()
 	reg := tool.NewRegistry()
 	for _, t := range tools.All(os.Args[1:]...) {
 		reg.Register(t)

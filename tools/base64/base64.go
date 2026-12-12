@@ -329,6 +329,10 @@ func (t *Tool) closeImageBar(gtx layout.Context) {
 	t.imgBar = false
 	t.imgFocus = false
 	t.imgErr = ""
+	// A system dialog cannot be cancelled programmatically. Drop the result
+	// when it eventually returns instead of leaving a stale channel that
+	// blocks the next Open image click.
+	t.picking = nil
 	gtx.Execute(key.FocusCmd{})
 	if t.host != nil {
 		t.host.CaptureKeyboard(false)

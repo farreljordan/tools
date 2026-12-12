@@ -72,7 +72,7 @@ type App struct {
 	custRow        []widget.Clickable
 	custUp         []widget.Clickable
 	custDown       []widget.Clickable
-	customizeScrim widget.Clickable
+	customizeScrim ui.Scrim
 
 	collapseClick  widget.Clickable
 	customizeClick widget.Clickable
@@ -80,7 +80,7 @@ type App struct {
 	railClicks  []widget.Clickable
 	searchClick widget.Clickable
 	themeClick  widget.Clickable
-	scrimClick  widget.Clickable
+	scrimClick  ui.Scrim
 
 	search searchState
 	toasts toasts
@@ -143,6 +143,7 @@ func newApp(reg *tool.Registry) *App {
 		railWidth:  200,
 		fontScale:  1,
 	}
+	a.railSplit.Label = "Resize sidebar"
 	p, perr := prefs.Load()
 	if perr == nil {
 		if p.Theme == "light" {

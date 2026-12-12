@@ -156,7 +156,7 @@ func (t *Tool) searchDocs(ctx context.Context, query string, yield tool.Yield) {
 			return
 		}
 		open[d.Path] = true
-		if strings.Contains(strings.ToLower(d.Name), q) {
+		if strings.Contains(strings.ToLower(d.DisplayName()), q) {
 			root := d.root
 			segs := []PathSeg{{Start: root.Start, Kind: root.Kind}}
 			if !yield(t.hit(d, root.Start, segs, "file name")) {
@@ -388,7 +388,7 @@ func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hi
 	}
 	return tool.Hit{
 		Title:  truncateClean(title, 120),
-		Detail: d.Name + " · " + path,
+		Detail: d.DisplayName() + " · " + path,
 		Target: start,
 		Action: func(h tool.Host) {
 			h.SelectTool("json")
@@ -404,7 +404,7 @@ func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hi
 func (t *Tool) rootHit(d *Document, n Node, segs []PathSeg) tool.Hit {
 	return tool.Hit{
 		Title:  "root",
-		Detail: d.Name + " · $",
+		Detail: d.DisplayName() + " · $",
 		Target: n.Start,
 		Action: func(h tool.Host) {
 			h.SelectTool("json")

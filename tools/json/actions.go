@@ -168,12 +168,6 @@ func (t *Tool) menuOverlay(gtx layout.Context, env tool.Env) {
 	th := env.Theme
 	p := th.Palette
 	sz := gtx.Constraints.Max
-	for t.menuScrim.Clicked(gtx) {
-		t.closeMenu(gtx)
-	}
-	t.menuScrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Dimensions{Size: sz}
-	})
 	items := t.currentMenu()
 	if len(t.menuClicks) < len(items) {
 		t.menuClicks = append(t.menuClicks, make([]widget.Clickable, len(items)-len(t.menuClicks))...)
@@ -205,6 +199,11 @@ func (t *Tool) menuOverlay(gtx layout.Context, env tool.Env) {
 		h = max
 	}
 	rect := image.Rect(x, y, x+w, y+h)
+	if t.menuScrim.Clicked(gtx, rect) {
+		t.closeMenu(gtx)
+		return
+	}
+	ui.Fill(gtx, p.Scrim, image.Rectangle{Max: sz})
 	rad := gtx.Dp(10)
 	ui.RRect(gtx, p.Shadow, rect.Add(image.Pt(0, gtx.Dp(3))).Inset(-gtx.Dp(1)), rad+gtx.Dp(1))
 	ui.Box(gtx, rect, rad, p.Panel, p.Border)
