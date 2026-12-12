@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/farreljordan/tools/internal/tool"
+	"github.com/farreljordan/tools/internal/ui"
 )
 
 const sample = `{
@@ -29,12 +30,16 @@ type fakeHost struct {
 	selected string
 	frames   int
 	captured bool
+	notes    []string
 }
 
 func (f *fakeHost) Invalidate()             { f.frames++ }
 func (f *fakeHost) SelectTool(id string)    { f.selected = id }
 func (f *fakeHost) CaptureKeyboard(on bool) { f.captured = on }
 func (f *fakeHost) OpenSearch()             {}
+func (f *fakeHost) Notify(msg string, _ ui.Level) {
+	f.notes = append(f.notes, msg)
+}
 
 func TestOpenAndChildren(t *testing.T) {
 	d, err := openDocument(7, tempJSON(t, sample))
@@ -94,7 +99,7 @@ func TestUnescape(t *testing.T) {
 		t.Logf("decoded display: %s", got)
 	}
 	got := tl.stringText(d, escaped)
-	if got != `"line1↵line2"` {
+	if got != `"line1\nline2"` {
 		t.Fatalf("unescaped = %q", got)
 	}
 	tl.unescaped = false
@@ -178,6 +183,7 @@ func (t *Tool) closeAll() {
 	for _, d := range docs {
 		d.Close()
 	}
+	t.closeRetired()
 }
 
 func TestNormalizePaste(t *testing.T) {
@@ -228,6 +234,7 @@ func TestSearchFindsLibraryFiles(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("HOME", cfg)
+	t.Setenv("TOOLS_CONFIG_DIR", cfg)
 	dir, err := libraryDir()
 	if err != nil {
 		t.Fatal(err)

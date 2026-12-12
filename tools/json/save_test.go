@@ -2,8 +2,6 @@ package json
 
 import (
 	"testing"
-
-	"gioui.org/layout"
 )
 
 func TestSavePastedToLibrary(t *testing.T) {
@@ -11,6 +9,7 @@ func TestSavePastedToLibrary(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("XDG_CACHE_HOME", cfg)
 	t.Setenv("HOME", cfg)
+	t.Setenv("TOOLS_CONFIG_DIR", cfg)
 	tl := New()
 	defer tl.closeAll()
 	d, err := openPasted(1, []byte(`{"z":1,"a":{"y":2}}`))
@@ -38,6 +37,7 @@ func TestSaveEditedPastedDocThenLibrary(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("XDG_CACHE_HOME", cfg)
 	t.Setenv("HOME", cfg)
+	t.Setenv("TOOLS_CONFIG_DIR", cfg)
 	tl := New()
 	defer tl.closeAll()
 	d, err := openPasted(1, []byte(`{"z":1}`))
@@ -48,10 +48,13 @@ func TestSaveEditedPastedDocThenLibrary(t *testing.T) {
 	tl.rawView = true
 	tl.editing = true
 	tl.rawDocID = d.ID
-	tl.editEditor.SetText(`{"z":1,"a":{"y":2}}`)
-	tl.saveEdit(layout.Context{})
+	tl.rawArea.Editor.SetText(`{"z":1,"a":{"y":2}}`)
+	tl.editDirty = true
+	if !tl.commitRaw() {
+		t.Fatal("commitRaw rejected valid JSON")
+	}
 	if e := tl.Active().Err(); e != nil {
-		t.Fatalf("after saveEdit: %v data=%q path=%q", e, tl.Active().Data(), tl.Active().Path)
+		t.Fatalf("after commitRaw: %v data=%q path=%q", e, tl.Active().Data(), tl.Active().Path)
 	}
 	if err := tl.saveActive("Root"); err != nil {
 		t.Fatal(err)

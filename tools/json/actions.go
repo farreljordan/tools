@@ -1,21 +1,16 @@
 package json
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"image"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -24,41 +19,71 @@ import (
 )
 
 type menuAction struct {
-	label string
-	hint  string
-	run   func(layout.Context)
+	label  string
+	hint   string
+	header bool
+	run    func(layout.Context)
 }
 
 func (t *Tool) menuItems() []menuAction {
-	items := []menuAction{
-		{label: "Find in file", hint: "Ctrl+F", run: func(gtx layout.Context) { t.openFind(gtx) }},
-		{label: "Search all files", hint: "Ctrl+K", run: func(gtx layout.Context) { t.openGlobalSearch(gtx) }},
-		{label: "Tree view", hint: "", run: func(gtx layout.Context) { t.setRawView(gtx, false) }},
-		{label: "Raw view", hint: "", run: func(gtx layout.Context) { t.setRawView(gtx, true) }},
-		{label: t.editMenuLabel(), hint: "", run: func(gtx layout.Context) { t.toggleEditing(gtx) }},
+	h := func(title string) menuAction { return menuAction{label: title, header: true} }
+	editLabel := "Edit text"
+	if t.rawView && t.editing {
+		editLabel = "Stop editing"
 	}
-	if t.escapedSrc {
-		items = append(items, menuAction{label: t.escapeLabel(), hint: "E", run: func(gtx layout.Context) { t.toggleEscapedView(gtx) }})
+	panel := "Hide panel"
+	if !t.rightOpen {
+		panel = "Show panel"
+	}
+	items := []menuAction{
+		h("VIEW"),
+		{label: "Tree", hint: ui.Key("1"), run: func(gtx layout.Context) { t.setRawView(gtx, false) }},
+		{label: "Raw", hint: ui.Key("2"), run: func(gtx layout.Context) { t.setRawView(gtx, true) }},
+		{label: editLabel, hint: ui.Key("E"), run: func(gtx layout.Context) {
+			if t.rawView {
+				t.toggleEditing(gtx)
+			} else {
+				t.editInRaw(gtx)
+			}
+		}},
+	}
+	if t.escapedSrc && t.rawView {
+		items = append(items, menuAction{label: t.escapeLabel(), run: func(gtx layout.Context) { t.toggleEscapedView(gtx) }})
 	}
 	items = append(items,
-		menuAction{label: "Format (pretty)", hint: "", run: func(gtx layout.Context) { t.formatJSON(true) }},
-		menuAction{label: "Minify", hint: "", run: func(gtx layout.Context) { t.formatJSON(false) }},
-		menuAction{label: "Copy all", hint: "Ctrl+Shift+C", run: func(gtx layout.Context) { t.copyAll(gtx) }},
-		menuAction{label: "Copy as escaped string", hint: "", run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
-		menuAction{label: "Unescape to new tab", hint: "", run: func(gtx layout.Context) { t.unescapeToNew(gtx) }},
-		menuAction{label: "Library", hint: "L", run: func(gtx layout.Context) { t.openLibrary(gtx) }},
+		menuAction{label: t.lineNumbersLabel(), hint: ui.Key("Shift+N"), run: func(gtx layout.Context) { t.setLineNumbers(!t.lineNums) }},
+		menuAction{label: "Expand all", run: func(gtx layout.Context) { t.foldAll(gtx, true) }},
+		menuAction{label: "Collapse all", run: func(gtx layout.Context) { t.foldAll(gtx, false) }},
+		menuAction{label: "Find in document", hint: ui.Key("F"), run: func(gtx layout.Context) { t.openFind(gtx) }},
+		menuAction{label: "Search all files", hint: ui.Key("K"), run: func(gtx layout.Context) { t.openGlobalSearch(gtx) }},
+		menuAction{label: panel, hint: ui.Key("\\"), run: func(gtx layout.Context) { t.togglePanel() }},
+		h("TRANSFORM"),
+		menuAction{label: "Unescape", hint: ui.Key("Shift+U"), run: func(gtx layout.Context) { t.unescapeInPlace(gtx) }},
+		menuAction{label: "Escape", hint: ui.Key("Shift+E"), run: func(gtx layout.Context) { t.escapeInPlace(gtx) }},
+		menuAction{label: "Pretty", hint: ui.Key("Shift+P"), run: func(gtx layout.Context) { t.formatJSON(true) }},
+		menuAction{label: "Minify", hint: ui.Key("Shift+M"), run: func(gtx layout.Context) { t.formatJSON(false) }},
+		menuAction{label: "Validate", run: func(gtx layout.Context) { t.validateNow() }},
+		menuAction{label: "Undo", hint: ui.Key("Z"), run: func(gtx layout.Context) { t.undoAction(gtx, false) }},
+		h("COPY"),
+		menuAction{label: "Copy document", hint: ui.Key("Shift+C"), run: func(gtx layout.Context) { t.copyAll(gtx) }},
+		menuAction{label: "Copy as escaped string", run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
+		h("FILE"),
+		menuAction{label: "Save", hint: ui.Key("S"), run: func(gtx layout.Context) { t.saveAction(gtx) }},
+		menuAction{label: "Save as…", hint: ui.Key("Shift+S"), run: func(gtx layout.Context) { t.startSave(gtx) }},
+		menuAction{label: "Rename…", hint: "F2", run: func(gtx layout.Context) { t.startRename(gtx) }},
+		menuAction{label: "Library", hint: ui.Key("L"), run: func(gtx layout.Context) { t.openLibrary(gtx) }},
+		menuAction{label: "New tab", hint: ui.Key("T"), run: func(gtx layout.Context) { t.openStart(gtx) }},
 	)
-	if t.editing {
-		items = append(items, menuAction{label: "Discard changes", hint: "", run: func(gtx layout.Context) { t.discardEdit(gtx) }})
+	if t.rawView && t.editDirty {
+		items = append(items, menuAction{label: "Discard edits", run: func(gtx layout.Context) { t.discardEdit(gtx) }})
 	}
+	items = append(items, menuAction{label: "Close tab", hint: ui.Key("W"), run: func(gtx layout.Context) {
+		t.mu.RLock()
+		i := t.active
+		t.mu.RUnlock()
+		t.pendingClose = i
+	}})
 	return items
-}
-
-func (t *Tool) editMenuLabel() string {
-	if t.rawView && t.editing {
-		return "Switch to read-only"
-	}
-	return "Enable editing"
 }
 
 func (t *Tool) openGlobalSearch(gtx layout.Context) {
@@ -68,8 +93,10 @@ func (t *Tool) openGlobalSearch(gtx layout.Context) {
 }
 
 func (t *Tool) openMenu(gtx layout.Context) {
+	t.ctxItems = nil
 	t.menuOpen = true
-	t.menuSel = 0
+	t.menuSel = 1
+	t.menuList.Position = layout.Position{}
 	if t.host != nil {
 		t.host.CaptureKeyboard(true)
 		t.host.Invalidate()
@@ -78,14 +105,29 @@ func (t *Tool) openMenu(gtx layout.Context) {
 
 func (t *Tool) closeMenu(gtx layout.Context) {
 	t.menuOpen = false
+	t.ctxItems = nil
 	if t.host != nil {
-		t.host.CaptureKeyboard(t.editing || t.findOpen)
+		t.host.CaptureKeyboard(t.rawView && t.editing || t.findOpen)
 		t.host.Invalidate()
 	}
 }
 
 func (t *Tool) handleMenuKeys(gtx layout.Context) {
-	items := t.menuItems()
+	items := t.currentMenu()
+	step := func(d int) {
+		i := t.menuSel
+		for {
+			i += d
+			if i < 0 || i >= len(items) {
+				return
+			}
+			if !items[i].header {
+				t.menuSel = i
+				t.menuList.ScrollTo(i)
+				return
+			}
+		}
+	}
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Name: key.NameUpArrow},
@@ -106,15 +148,11 @@ func (t *Tool) handleMenuKeys(gtx layout.Context) {
 			t.closeMenu(gtx)
 			return
 		case key.NameUpArrow:
-			if t.menuSel > 0 {
-				t.menuSel--
-			}
+			step(-1)
 		case key.NameDownArrow:
-			if t.menuSel < len(items)-1 {
-				t.menuSel++
-			}
+			step(1)
 		case key.NameReturn, key.NameEnter:
-			if t.menuSel >= 0 && t.menuSel < len(items) {
+			if t.menuSel >= 0 && t.menuSel < len(items) && !items[t.menuSel].header {
 				item := items[t.menuSel]
 				t.closeMenu(gtx)
 				item.run(gtx)
@@ -124,59 +162,88 @@ func (t *Tool) handleMenuKeys(gtx layout.Context) {
 	}
 }
 
+// menuOverlay is the grouped "more" menu, anchored under the toolbar's right
+// edge and scrollable when the window is short.
 func (t *Tool) menuOverlay(gtx layout.Context, env tool.Env) {
 	th := env.Theme
+	p := th.Palette
 	sz := gtx.Constraints.Max
 	for t.menuScrim.Clicked(gtx) {
 		t.closeMenu(gtx)
 	}
 	t.menuScrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		ui.Fill(gtx, th.Palette.Scrim, image.Rectangle{Max: sz})
 		return layout.Dimensions{Size: sz}
 	})
-	items := t.menuItems()
-	w := gtx.Dp(unit.Dp(220))
-	h := gtx.Dp(unit.Dp(8)) + len(items)*gtx.Dp(unit.Dp(34)) + gtx.Dp(unit.Dp(8))
-	x := sz.X - w - gtx.Dp(unit.Dp(14))
-	y := gtx.Dp(unit.Dp(88))
-	rect := image.Rect(x, y, x+w, y+h)
-	ui.RRect(gtx, th.Palette.Panel, rect, gtx.Dp(10))
-	ui.Border(gtx, th.Palette.Border, rect, gtx.Dp(10), 1)
-	off := op.Offset(rect.Min).Push(gtx.Ops)
-	defer off.Pop()
-	gtx.Constraints = layout.Exact(rect.Size())
+	items := t.currentMenu()
 	if len(t.menuClicks) < len(items) {
 		t.menuClicks = append(t.menuClicks, make([]widget.Clickable, len(items)-len(t.menuClicks))...)
 	}
-	layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, func() []layout.FlexChild {
-			out := make([]layout.FlexChild, 0, len(items))
-			for i := range items {
-				i := i
-				out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.menuRow(gtx, env, i, items[i])
-				}))
-			}
-			return out
-		}()...)
+	rowH, headH := gtx.Dp(unit.Dp(30)), gtx.Dp(unit.Dp(26))
+	pad := gtx.Dp(6)
+	h := pad * 2
+	for _, it := range items {
+		if it.header {
+			h += headH
+		} else {
+			h += rowH
+		}
+	}
+	w := gtx.Dp(unit.Dp(260))
+	x := sz.X - w - gtx.Dp(unit.Dp(12))
+	y := gtx.Dp(tabBarH) + gtx.Dp(toolbarH) - gtx.Dp(4)
+	if t.ctxItems != nil {
+		// Right-click menu: at the pointer, flipped to stay on screen.
+		w = gtx.Dp(unit.Dp(220))
+		margin := gtx.Dp(8)
+		x = max(margin, min(t.ctxAt.X, sz.X-w-margin))
+		y = t.ctxAt.Y
+		if y+h > sz.Y-margin {
+			y = max(margin, t.ctxAt.Y-h)
+		}
+	}
+	if max := sz.Y - y - gtx.Dp(unit.Dp(12)); h > max {
+		h = max
+	}
+	rect := image.Rect(x, y, x+w, y+h)
+	rad := gtx.Dp(10)
+	ui.RRect(gtx, p.Shadow, rect.Add(image.Pt(0, gtx.Dp(3))).Inset(-gtx.Dp(1)), rad+gtx.Dp(1))
+	ui.Box(gtx, rect, rad, p.Panel, p.Border)
+	rectLayout(gtx, rect.Inset(1), func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(5)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return env.UI.List(gtx, &t.menuList, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+				return t.menuRow(gtx, env, i, items[i], rowH, headH)
+			})
+		})
 	})
 }
 
-func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction) layout.Dimensions {
+func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction, rowH, headH int) layout.Dimensions {
 	th := env.Theme
-	h := gtx.Dp(unit.Dp(34))
-	rect := image.Rect(0, 0, gtx.Constraints.Max.X, h)
-	if i == t.menuSel {
-		ui.Fill(gtx, th.Palette.Selection, rect)
+	if item.header {
+		rect := image.Rect(0, 0, gtx.Constraints.Max.X, headH)
+		if i > 0 {
+			ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(gtx.Dp(6), gtx.Dp(4), rect.Max.X-gtx.Dp(6), gtx.Dp(4)+1))
+		}
+		ui.CenterRow(gtx, image.Rect(0, gtx.Dp(6), rect.Max.X, headH), unit.Dp(10), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
+			return env.UI.Label(gtx, item.label, th.Type.Micro, th.Palette.Faint, false)
+		})
+		return layout.Dimensions{Size: rect.Size()}
 	}
-	for t.menuClicks[i].Clicked(gtx) {
+	rect := image.Rect(0, 0, gtx.Constraints.Max.X, rowH)
+	c := &t.menuClicks[i]
+	for c.Clicked(gtx) {
 		t.menuSel = i
 		t.closeMenu(gtx)
 		item.run(gtx)
 	}
-	return t.menuClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		layout.Inset{Left: unit.Dp(12), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = h
+	if c.Hovered() {
+		t.menuSel = i
+	}
+	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if i == t.menuSel {
+			ui.RRect(gtx, th.Palette.Selection, rect, gtx.Dp(6))
+		}
+		ui.CenterRow(gtx, rect, unit.Dp(10), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return env.UI.Label(gtx, item.label, th.Type.Body, th.Palette.Fg, false)
@@ -192,17 +259,22 @@ func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction)
 	})
 }
 
+// startRename renames the tab; for Library documents it also renames the
+// stored file. Files opened from disk are never renamed on disk.
 func (t *Tool) startRename(gtx layout.Context) {
 	d := t.Active()
 	if d == nil {
 		return
 	}
-	base := strings.TrimSuffix(filepath.Base(d.Path), filepath.Ext(d.Path))
+	base := d.Label()
+	if d.libraryPath != "" {
+		base = trimJSON(filepath.Base(d.libraryPath))
+	}
 	t.renameBar = true
 	t.renameFocus = true
 	t.renameErr = ""
 	t.renameEditor.SetText(base)
-	t.renameEditor.SetCaret(0, len(base))
+	t.renameEditor.SetCaret(len([]rune(base)), 0)
 	if t.host != nil {
 		t.host.CaptureKeyboard(true)
 		t.host.Invalidate()
@@ -215,7 +287,7 @@ func (t *Tool) closeRename(gtx layout.Context) {
 	t.renameErr = ""
 	gtx.Execute(key.FocusCmd{})
 	if t.host != nil {
-		t.host.CaptureKeyboard(t.editing)
+		t.host.CaptureKeyboard(t.rawView && t.editing)
 		t.host.Invalidate()
 	}
 }
@@ -225,57 +297,108 @@ func (t *Tool) tryRename(gtx layout.Context) {
 	if d == nil {
 		return
 	}
-	name := sanitizeName(t.renameEditor.Text())
+	if d.libraryPath == "" {
+		label := strings.TrimSpace(t.renameEditor.Text())
+		if label == "" {
+			t.renameErr = "Enter a name"
+			return
+		}
+		d.label = label
+		t.closeRename(gtx)
+		t.notify("Renamed to "+label, ui.LevelSuccess)
+		return
+	}
+	name := sanitizeName(strings.TrimSuffix(t.renameEditor.Text(), ".json"))
 	if name == "" {
 		t.renameErr = "Enter a file name"
 		return
 	}
-	oldPath := d.Path
+	oldPath := d.libraryPath
 	newPath := filepath.Join(filepath.Dir(oldPath), name+".json")
 	if newPath == oldPath {
 		t.closeRename(gtx)
 		return
 	}
 	if _, err := os.Stat(newPath); err == nil {
-		t.renameErr = "A file with that name exists"
+		t.renameErr = "A file named " + name + " already exists in this folder"
 		return
 	}
-	id := d.ID
-	label, group, libPath, tempPath := d.label, d.libraryGroup, d.libraryPath, d.tempPath
-	t.mu.Lock()
-	t.docs[t.active] = d // keep slot while we reopen
-	t.mu.Unlock()
-	d.Close()
-	if err := os.Rename(oldPath, newPath); err != nil {
-		t.renameErr = err.Error()
-		return
-	}
-	nd, err := openDocument(id, newPath)
-	if err != nil {
-		t.renameErr = err.Error()
-		return
-	}
-	nd.label, nd.libraryGroup, nd.libraryPath, nd.tempPath = label, group, libPath, tempPath
-	if nd.libraryPath != "" {
+	mapped := d.Path == oldPath
+	if !mapped {
+		// The document holds unsaved edits in a temp copy; only the stored
+		// file moves.
+		if err := os.Rename(oldPath, newPath); err != nil {
+			t.renameErr = err.Error()
+			return
+		}
+		d.libraryPath = newPath
+		d.label = name
+	} else {
+		// Unmap before renaming: Windows cannot rename a mapped file.
+		nd, err := t.reopenAt(d, func() (string, error) {
+			return newPath, os.Rename(oldPath, newPath)
+		})
+		if err != nil {
+			t.renameErr = err.Error()
+			return
+		}
 		nd.libraryPath = newPath
+		nd.label = name
+	}
+	t.closeRename(gtx)
+	t.recentAt = time.Time{}
+	t.notify("Renamed to "+name, ui.LevelSuccess)
+}
+
+// reopenAt closes d, runs move (which returns the new path), and maps the
+// document again from there, keeping its place, state and history.
+func (t *Tool) reopenAt(d *Document, move func() (string, error)) (*Document, error) {
+	label, group, libPath, disk := d.label, d.libraryGroup, d.libraryPath, d.diskPath
+	esc, hist, mod := d.escapedSource, d.history, d.modified
+	escView, escAt := d.escapedView, d.escapeAt
+	d.cacheMu.Lock()
+	expanded := make(map[int]bool, len(d.expanded))
+	for k, v := range d.expanded {
+		expanded[k] = v
+	}
+	d.cacheMu.Unlock()
+	d.Close()
+	path, err := move()
+	if err != nil {
+		path = d.Path
+	}
+	nd, oerr := openDocument(d.ID, path)
+	if oerr != nil {
+		return nil, oerr
+	}
+	nd.Name = d.Name
+	nd.label, nd.libraryGroup, nd.libraryPath, nd.diskPath = label, group, libPath, disk
+	nd.escapedSource, nd.history, nd.modified = esc, hist, mod
+	nd.escapedView, nd.escapeAt = escView, escAt
+	for k, v := range expanded {
+		nd.expanded[k] = v
 	}
 	t.mu.Lock()
-	t.docs[t.active] = nd
+	for i, x := range t.docs {
+		if x == d {
+			t.docs[i] = nd
+		}
+	}
 	t.mu.Unlock()
 	t.dirty = true
 	t.rebuild()
-	t.renameBar = false
-	t.renameFocus = false
-	t.setNotice("Renamed to "+name+".json", false)
-	gtx.Execute(key.FocusCmd{})
-	if t.host != nil {
-		t.host.CaptureKeyboard(t.editing)
-		t.host.Invalidate()
-	}
+	return nd, err
 }
 
+// startDelete asks to delete a Library document. Other documents are only
+// closed; the app never deletes files the user opened from disk.
 func (t *Tool) startDelete(gtx layout.Context) {
-	if t.Active() == nil {
+	d := t.Active()
+	if d == nil {
+		return
+	}
+	if d.libraryPath == "" {
+		t.notify("Not in the Library · use Close tab ("+ui.Key("W")+")", ui.LevelInfo)
 		return
 	}
 	t.deleteConfirm = true
@@ -288,29 +411,32 @@ func (t *Tool) startDelete(gtx layout.Context) {
 func (t *Tool) cancelDelete(gtx layout.Context) {
 	t.deleteConfirm = false
 	if t.host != nil {
-		t.host.CaptureKeyboard(t.editing)
+		t.host.CaptureKeyboard(t.rawView && t.editing)
 		t.host.Invalidate()
 	}
 }
 
 func (t *Tool) confirmDelete(gtx layout.Context) {
 	d := t.Active()
-	if d == nil {
-		return
-	}
-	path := d.Path
-	idx := t.active
-	t.closeDoc(idx)
-	if path != "" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			t.setNotice("Deleted tab, but file: "+err.Error(), true)
-		}
-	}
 	t.deleteConfirm = false
 	if t.host != nil {
 		t.host.CaptureKeyboard(false)
 		t.host.Invalidate()
 	}
+	if d == nil || d.libraryPath == "" {
+		return
+	}
+	path, name := d.libraryPath, d.Label()
+	t.mu.RLock()
+	idx := t.active
+	t.mu.RUnlock()
+	t.closeDoc(idx)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.notify("Closed, but the file could not be deleted: "+err.Error(), ui.LevelError)
+		return
+	}
+	t.recentAt = time.Time{}
+	t.notify("Deleted "+name+" from the Library", ui.LevelSuccess)
 }
 
 func (t *Tool) copyAll(gtx layout.Context) {
@@ -319,29 +445,33 @@ func (t *Tool) copyAll(gtx layout.Context) {
 		return
 	}
 	var s string
-	if t.editing {
-		s = t.editEditor.Text()
-	} else {
+	switch {
+	case t.editing:
+		s = t.rawArea.Editor.Text()
+	case d.escapedView && d.Size() <= transformLimit:
+		out, _ := escapeString(d.Data())
+		s = string(out)
+	default:
 		s = string(d.Data())
 	}
 	if len(s) > 32<<20 {
 		t.setNotice("Copy all is limited to 32MB", true)
 		return
 	}
-	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
-	t.setNotice(fmt.Sprintf("Copied %s", formatBytes(len(s))), false)
-	if t.host != nil {
-		host := t.host
-		time.AfterFunc(2100*time.Millisecond, host.Invalidate)
+	t.writeClipboard(gtx, s)
+	label := "Copied document"
+	if len(s) > 0 && s[0] == '"' {
+		label = "Copied escaped string"
 	}
+	t.notify(fmt.Sprintf("%s · %s", label, formatBytes(len(s))), ui.LevelSuccess)
 }
 
 func (t *Tool) validateNow() {
 	var err error
 	var n int
 	if t.editing {
-		n = t.editEditor.Len()
-		err = validate([]byte(t.editEditor.Text()))
+		n = t.rawArea.Editor.Len()
+		err = validate([]byte(t.rawArea.Editor.Text()))
 	} else if d := t.Active(); d != nil {
 		n = d.Size()
 		err = validate(d.Data())
@@ -354,7 +484,7 @@ func (t *Tool) validateNow() {
 }
 
 func (t *Tool) renameBarView(gtx layout.Context, env tool.Env, rect image.Rectangle) {
-	env.UI.PromptBar(gtx, rect, "Rename", "File name (without .json)", t.renameErr, ".json   ↵ rename   esc cancel", &t.renameEditor)
+	env.UI.PromptBar(gtx, rect, "Rename", "Name", t.renameErr, "Enter rename   Esc cancel", &t.renameEditor)
 }
 
 func (t *Tool) deleteBarView(gtx layout.Context, env tool.Env, rect image.Rectangle) {
@@ -365,10 +495,10 @@ func (t *Tool) deleteBarView(gtx layout.Context, env tool.Env, rect image.Rectan
 		ui.CenterRow(gtx, rect, unit.Dp(14), unit.Dp(12), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "Delete “"+d.Label()+"” and its file? This cannot be undone.", th.Type.Small, th.Palette.Error, false)
+					return env.UI.Label(gtx, "Delete “"+d.Label()+"” from the Library? This cannot be undone.", th.Type.Small, th.Palette.Error, false)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "↵ delete   esc cancel", th.Type.Micro, th.Palette.Faint, false)
+					return env.UI.Label(gtx, "Enter delete   Esc cancel", th.Type.Micro, th.Palette.Faint, false)
 				}),
 			)
 		})
@@ -388,22 +518,13 @@ func (t *Tool) escapeLabel() string {
 	return "Show unescaped values"
 }
 
-func (t *Tool) toggleEscaped() {
-	if t.escapedSrc {
-		t.toggleEscapedView(layout.Context{})
-		return
-	}
-	t.unescaped = !t.unescaped
-	t.invalidate()
-}
-
 func (t *Tool) currentText() string {
 	if d := t.Active(); d != nil {
 		if t.rawView && t.rawEscaped && d.EscapedSource() != nil {
 			return string(d.EscapedSource())
 		}
 		if t.rawView && (t.editing || t.rawDocID == d.ID) {
-			return t.editEditor.Text()
+			return t.rawArea.Editor.Text()
 		}
 		return string(d.Data())
 	}
@@ -418,34 +539,6 @@ func (t *Tool) payloadText() string {
 	return ""
 }
 
-// setText switches to Raw, makes it editable, and replaces the buffer. It is
-// used by Beautify and Minify so both work from the Tree or Raw view.
-func (t *Tool) setText(text string) {
-	d := t.Active()
-	if d == nil {
-		return
-	}
-	if !t.rawView {
-		t.rawView = true
-	}
-	if t.rawEscaped {
-		t.rawEscaped = false
-	}
-	if t.rawDocID != d.ID {
-		t.loadRawBuffer(d)
-	}
-	t.editing = true
-	t.editEditor.ReadOnly = false
-	t.editEditor.SetText(text)
-	t.editDirty = text != t.editOriginal
-	t.editErr = validate([]byte(text))
-	t.pushSnapshot()
-	if t.host != nil {
-		t.host.CaptureKeyboard(true)
-	}
-	t.invalidate()
-}
-
 // escapeCopy copies the JSON payload encoded as one escaped JSON string, ready
 // to paste into a log or another JSON document.
 func (t *Tool) escapeCopy(gtx layout.Context) {
@@ -457,17 +550,13 @@ func (t *Tool) escapeCopy(gtx layout.Context) {
 		t.setNotice("Copy as escaped string is limited to 16MB", true)
 		return
 	}
-	out, err := json.Marshal(src)
+	out, err := escapeString([]byte(src))
 	if err != nil {
 		t.setNotice("Escape failed: "+err.Error(), true)
 		return
 	}
-	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(bytes.NewReader(out))})
-	t.setNotice(fmt.Sprintf("Copied escaped string (%s)", formatBytes(len(out))), false)
-	if t.host != nil {
-		host := t.host
-		time.AfterFunc(2100*time.Millisecond, host.Invalidate)
-	}
+	t.writeClipboard(gtx, string(out))
+	t.notify(fmt.Sprintf("Copied as escaped string · %s", formatBytes(len(out))), ui.LevelSuccess)
 }
 
 // unescapeToNew detects the escaped form in the current text (or the original
@@ -501,27 +590,4 @@ func (t *Tool) unescapeToNew(gtx layout.Context) {
 	d.label = "Unescaped"
 	t.addDocument(d)
 	t.setNotice(fmt.Sprintf("Unescaped %s into a new tab", formatBytes(len(payload))), false)
-}
-
-func (t *Tool) formatJSON(pretty bool) {
-	src := t.currentText()
-	if len(src) > 32<<20 {
-		t.setNotice("Formatting is limited to 32MB", true)
-		return
-	}
-	var out bytes.Buffer
-	var err error
-	if pretty {
-		err = json.Indent(&out, []byte(src), "", "  ")
-	} else {
-		err = json.Compact(&out, []byte(src))
-	}
-	if err != nil {
-		t.setNotice("Invalid JSON: "+err.Error(), true)
-		t.editErr = err
-		return
-	}
-	t.setText(out.String())
-	t.editDirty = true
-	t.setNotice("Formatted · not saved", false)
 }

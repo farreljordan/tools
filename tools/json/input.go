@@ -2,12 +2,14 @@ package json
 
 import (
 	"bytes"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/farreljordan/tools/internal/prefs"
 )
@@ -150,24 +152,117 @@ func normalizePaste(raw []byte) (payload []byte, escaped []byte, wasEscaped bool
 			return decoded, trimmed, true
 		}
 	}
+	// Shell and log quoting: '{\n  "a": 1}' — wrapped in single quotes (or
+	// backticks, or unbalanced double quotes) with \n escapes but raw quotes.
+	// The quotes alone may be the problem: '{"a":"x\ny"}' keeps its escapes.
+	if inner, ok := stripQuotes(trimmed); ok && validate(inner) == nil {
+		return inner, trimmed, true
+	}
+	if out, changed := unescapeLoose(trimmed); changed && validate(out) == nil {
+		return out, trimmed, true
+	}
 	return trimmed, nil, false
 }
 
-func cacheDir() (string, error) {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
+// stripQuotes trims space and one pair of matching wrapping quotes.
+func stripQuotes(src []byte) ([]byte, bool) {
+	s := bytes.TrimSpace(src)
+	if len(s) >= 2 {
+		switch q := s[0]; q {
+		case '\'', '"', '`':
+			if s[len(s)-1] == q {
+				return bytes.TrimSpace(s[1 : len(s)-1]), true
+			}
+		}
 	}
-	dir := filepath.Join(base, "tools", "paste")
+	return s, false
+}
+
+// unescapeLoose strips one pair of wrapping quotes (' " or `) and decodes
+// backslash escapes (\n \t \" \\ \uXXXX ...) without requiring the text to
+// be a well-formed JSON string. Unknown escapes are kept as written. It
+// reports whether anything changed; the result may still be invalid JSON.
+func unescapeLoose(src []byte) ([]byte, bool) {
+	s, changed := stripQuotes(src)
+	if bytes.IndexByte(s, '\\') < 0 {
+		return s, changed
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			out = append(out, c)
+			continue
+		}
+		e := s[i+1]
+		switch e {
+		case 'n':
+			out = append(out, '\n')
+		case 'r':
+			out = append(out, '\r')
+		case 't':
+			out = append(out, '\t')
+		case 'b':
+			out = append(out, '\b')
+		case 'f':
+			out = append(out, '\f')
+		case '"', '\\', '/', '\'', '`':
+			out = append(out, e)
+		case 'u':
+			if i+6 <= len(s) {
+				if v, err := strconv.ParseUint(string(s[i+2:i+6]), 16, 32); err == nil {
+					r := rune(v)
+					// Surrogate pair: \uD83D\uDE00.
+					if utf16.IsSurrogate(r) && i+12 <= len(s) && s[i+6] == '\\' && s[i+7] == 'u' {
+						if v2, err := strconv.ParseUint(string(s[i+8:i+12]), 16, 32); err == nil {
+							if dec := utf16.DecodeRune(r, rune(v2)); dec != utf8.RuneError {
+								out = utf8.AppendRune(out, dec)
+								i += 11
+								changed = true
+								continue
+							}
+						}
+					}
+					out = utf8.AppendRune(out, r)
+					i += 5
+					changed = true
+					continue
+				}
+			}
+			out = append(out, c, e)
+			i++
+			continue
+		default:
+			out = append(out, c, e)
+			i++
+			continue
+		}
+		i++
+		changed = true
+	}
+	return out, changed
+}
+
+func cacheDir() (string, error) {
+	var dir string
+	if d := os.Getenv("TOOLS_CONFIG_DIR"); d != "" {
+		dir = filepath.Join(d, "paste")
+	} else {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(base, "tools", "paste")
+	}
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
 func libraryDir() (string, error) {
-	base, err := os.UserConfigDir()
+	base, err := prefs.Dir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(base, "tools", "library")
+	dir := filepath.Join(base, "library")
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
@@ -219,7 +314,13 @@ func openPasted(id uint64, raw []byte) (*Document, error) {
 
 // saveActive writes the current document into the app's own library with an
 // atomic replace, so a crash never leaves a half-written file.
-func (t *Tool) saveActive(group string) error {
+func (t *Tool) saveActive(group string) error { return t.saveActiveAs(group, "") }
+
+// saveActiveAs saves into group under name (without .json). An empty name
+// keeps the document's existing Library name or derives one from its label.
+// The document is then re-mapped from its Library file so the temporary copy
+// is released (Windows cannot delete a mapped file).
+func (t *Tool) saveActiveAs(group, name string) error {
 	d := t.Active()
 	if d == nil {
 		return &parseError{msg: "no document is open"}
@@ -228,31 +329,29 @@ func (t *Tool) saveActive(group string) error {
 		return &parseError{msg: "documents over 64MB stay at their original path"}
 	}
 	group = sanitizeName(group)
-	if group == "" {
-		group = "Root"
+	if group == "" || isDefaultGroup(group) {
+		group = libDefault
 	}
 	dir, err := libraryDir()
 	if err != nil {
 		return err
 	}
 	groupDir := dir
-	if group != "Root" {
+	if group != libDefault {
 		groupDir = filepath.Join(dir, group)
 	}
 	if err := os.MkdirAll(groupDir, 0o755); err != nil {
 		return err
 	}
-	name := ""
-	if d.libraryPath != "" && d.libraryGroup == group {
-		name = filepath.Base(d.libraryPath)
-	} else {
-		base := strings.TrimSuffix(d.Name, filepath.Ext(d.Name))
-		if base == "" || strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "json-") {
-			base = "json"
+	name = sanitizeName(strings.TrimSuffix(strings.TrimSpace(name), ".json"))
+	if name == "" {
+		if d.libraryPath != "" && d.libraryGroup == group {
+			name = strings.TrimSuffix(filepath.Base(d.libraryPath), ".json")
+		} else {
+			name = suggestName(d)
 		}
-		name = fmt.Sprintf("%s-%s.json", sanitizeName(base), time.Now().Format("20060102-150405"))
 	}
-	final := filepath.Join(groupDir, name)
+	final := filepath.Join(groupDir, name+".json")
 	tmp, err := os.CreateTemp(groupDir, ".save-*.tmp")
 	if err != nil {
 		return err
@@ -273,22 +372,62 @@ func (t *Tool) saveActive(group string) error {
 	if err := os.Rename(tmpName, final); err != nil {
 		return err
 	}
-	d.libraryPath = final
-	d.libraryGroup = group
-	d.Path = final
-	d.tempPath = ""
-	d.label = group + " · " + time.Now().Format("15:04")
+	nd, err := openDocument(d.ID, final)
+	if err != nil {
+		return err
+	}
+	nd.Name = d.Name
+	nd.escapedSource = d.escapedSource
+	nd.history = d.history
+	nd.escapedView, nd.escapeAt = d.escapedView, d.escapeAt
+	nd.diskPath = ""
+	nd.libraryPath = final
+	nd.libraryGroup = group
+	nd.label = name
+	d.cacheMu.Lock()
+	for k, on := range d.expanded {
+		if on {
+			nd.expanded[k] = true
+		}
+	}
+	d.cacheMu.Unlock()
+	t.mu.Lock()
+	for i, x := range t.docs {
+		if x == d {
+			t.docs[i] = nd
+		}
+	}
+	t.mu.Unlock()
+	t.retire(d)
+	t.dirty = true
+	t.rebuild()
+	if t.rawView {
+		t.loadRawBuffer(nd)
+	}
 	if p, err := prefs.Load(); err == nil {
 		p.LastSaveFolder = group
 		if err := prefs.Save(p); err != nil {
 			slog.Warn("settings: save folder", "err", err)
 		}
 	}
-	slog.Info("json: saved", "path", final, "bytes", len(d.data))
-	t.copyNote = "Saved to " + group
-	t.copyAt = time.Now()
+	slog.Info("json: saved", "path", final, "bytes", nd.Size())
 	t.invalidate()
 	return nil
+}
+
+// suggestName proposes a readable Library file name for a document.
+func suggestName(d *Document) string {
+	base := d.label
+	if d.libraryPath != "" {
+		base = strings.TrimSuffix(filepath.Base(d.libraryPath), ".json")
+	} else if d.diskPath != "" {
+		base = strings.TrimSuffix(filepath.Base(d.diskPath), filepath.Ext(d.diskPath))
+	}
+	switch base {
+	case "", "Pasted", "Pasted (unescaped)", "Untitled", "Unescaped":
+		base = "json-" + time.Now().Format("2006-01-02-1504")
+	}
+	return sanitizeName(base)
 }
 
 func sanitizeName(s string) string {
@@ -318,7 +457,8 @@ func (t *Tool) openLibraryFile(path, group string, mod time.Time) error {
 	}
 	d.libraryPath = path
 	d.libraryGroup = group
-	d.label = group + " · " + mod.Format("Jan 2 15:04")
+	d.label = strings.TrimSuffix(filepath.Base(path), ".json")
+	_ = mod
 	t.addDocument(d)
 	return nil
 }

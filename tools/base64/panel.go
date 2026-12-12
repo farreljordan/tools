@@ -4,112 +4,82 @@ import (
 	"image"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/farreljordan/tools/internal/prefs"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
 )
 
-type panelAct struct {
-	label    string
-	shortcut string
-	variant  ui.ButtonVariant
-	run      func(layout.Context)
-}
-
-func (t *Tool) panelActions() []panelAct {
-	return []panelAct{
-		{"Open image", "Ctrl+I", ui.BtnSecondary, func(gtx layout.Context) {
-			t.imgBar = true
-			t.imgFocus = true
-			if t.host != nil {
-				t.host.CaptureKeyboard(true)
-			}
-		}},
-		{"Encode", "Ctrl+E", ui.BtnPrimary, func(gtx layout.Context) { t.encode() }},
-		{"Decode", "Ctrl+D", ui.BtnSecondary, func(gtx layout.Context) { t.decode() }},
-		{"Copy output", "Ctrl+Shift+C", ui.BtnSecondary, func(gtx layout.Context) { t.copy(gtx) }},
-		{"Swap panes", "Ctrl+Shift+X", ui.BtnSecondary, func(gtx layout.Context) { t.swap() }},
-		{"Clear", "", ui.BtnDanger, func(gtx layout.Context) {
-			t.input.SetText("")
-			t.output.SetText("")
-			t.err = ""
-			t.imageData = nil
-			t.imageName = ""
-			t.img = nil
-			t.imgOp = imageOpZero()
-		}},
-	}
-}
-
+// rightPanel is the side panel: the same header, tabs and sections as the
+// JSON tool's panel.
 func (t *Tool) rightPanel(gtx layout.Context, env tool.Env) {
-	th := env.Theme
-	headH := gtx.Dp(unit.Dp(38))
-	ui.CenterRow(gtx, image.Rect(0, 0, gtx.Constraints.Max.X, headH), unit.Dp(10), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
-		for t.rightTabs[0].Clicked(gtx) {
-			t.rightTab = 0
+	for i := range t.rightTabs {
+		for t.rightTabs[i].Clicked(gtx) {
+			t.rightTab = i
 		}
-		for t.rightTabs[1].Clicked(gtx) {
-			t.rightTab = 1
-		}
-		return env.UI.Segmented(gtx, 26, 0, t.rightTab,
-			ui.Segment{Label: "Options", Click: &t.rightTabs[0]},
-			ui.Segment{Label: "Actions", Click: &t.rightTabs[1]},
-		)
-	})
-	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, headH, gtx.Constraints.Max.X, headH+1))
-	body := image.Rect(0, headH+1, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
+	}
+	for t.btn("panel.close").Clicked(gtx) {
+		t.rightOpen = false
+	}
+	tabs := []ui.Segment{
+		{Label: "Options", Click: &t.rightTabs[0]},
+		{Label: "Actions", Click: &t.rightTabs[1]},
+	}
+	body := env.UI.PanelHeader(gtx, tabs, t.rightTab, t.btn("panel.close"), ui.Key("\\"))
 	if body.Dy() <= 0 {
 		return
 	}
-	func() {
-		defer clip.Rect(body).Push(gtx.Ops).Pop()
-		off := op.Offset(body.Min).Push(gtx.Ops)
-		defer off.Pop()
-		gtx.Constraints = layout.Constraints{Max: body.Size()}
-		if t.rightTab == 0 {
-			t.optionsPanel(gtx, env)
-		} else {
-			t.actionsPanel(gtx, env)
-		}
-	}()
+	var sections []layout.Widget
+	if t.rightTab == 0 {
+		sections = t.optionsSections(env)
+	} else {
+		sections = t.actionSections(env)
+	}
+	ui.Region(gtx, body, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints = layout.Exact(body.Size())
+		return env.UI.List(gtx, &t.rightList, len(sections), func(gtx layout.Context, i int) layout.Dimensions {
+			top := unit.Dp(14)
+			if i > 0 {
+				top = 10
+			}
+			return layout.Inset{Top: top, Bottom: unit.Dp(4), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, sections[i])
+		})
+	})
 }
 
-func (t *Tool) optionsPanel(gtx layout.Context, env tool.Env) {
+func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 	th := env.Theme
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical, Gap: gtx.Dp(unit.Dp(6))}.Layout(gtx,
+	toggle := func(id, label, hint string, on *bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			c := t.btn(id)
+			for c.Clicked(gtx) {
+				*on = !*on
+			}
+			return env.UI.ToggleRow(gtx, c, label, hint, *on)
+		}
+	}
+	encoding := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "ENCODING") }),
+			layout.Rigid(toggle("o.url", "URL-safe alphabet", "", &t.urlSafe)),
+			layout.Rigid(toggle("o.wrap", "Wrap at 76 chars", "", &t.wrap)),
+			layout.Rigid(toggle("o.data", "Data URI prefix", "", &t.dataURI)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.SectionHeader(gtx, "ENCODING")
+				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return env.UI.LabelMax(gtx, "Decode accepts every alphabet, padded or not, and data: URIs.", th.Type.Micro, th.Palette.Faint, false, 2)
+				})
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.urlClick.Clicked(gtx) {
-					t.urlSafe = !t.urlSafe
-				}
-				return env.UI.ToggleRow(gtx, &t.urlClick, "URL-safe alphabet", "", t.urlSafe)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.wrapClick.Clicked(gtx) {
-					t.wrap = !t.wrap
-				}
-				return env.UI.ToggleRow(gtx, &t.wrapClick, "Wrap at 76 chars", "", t.wrap)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.dataClick.Clicked(gtx) {
-					t.dataURI = !t.dataURI
-				}
-				return env.UI.ToggleRow(gtx, &t.dataClick, "Data URI prefix", "", t.dataURI)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.SectionHeader(gtx, "PREVIEW")
-			}),
+		)
+	}
+	preview := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "IMAGE") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if t.img == nil {
-					return env.UI.LabelMax(gtx, "Open a PNG, JPEG or GIF to see a preview and encode it.", th.Type.Small, th.Palette.Faint, false, 3)
+					return env.UI.LabelMax(gtx, "Open a PNG, JPEG or GIF ("+ui.Key("I")+") to encode it, or decode Base64 of an image to see it here.", th.Type.Small, th.Palette.Faint, false, 3)
 				}
 				sz := image.Pt(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(150)))
 				box := image.Rectangle{Max: sz}
@@ -117,44 +87,86 @@ func (t *Tool) optionsPanel(gtx layout.Context, env tool.Env) {
 				ui.Border(gtx, th.Palette.Border, box, gtx.Dp(6), 1)
 				inner := box.Inset(gtx.Dp(6))
 				defer clip.Rect(inner).Push(gtx.Ops).Pop()
-				gtx.Constraints = layout.Exact(inner.Size())
-				return widget.Image{Src: t.imgOp, Fit: widget.Contain}.Layout(gtx)
+				igtx := gtx
+				igtx.Constraints = layout.Exact(inner.Size())
+				widget.Image{Src: t.imgOp, Fit: widget.Contain}.Layout(igtx)
+				return layout.Dimensions{Size: sz}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if t.imageName == "" {
 					return layout.Dimensions{}
 				}
-				return env.UI.LabelMax(gtx, t.imageName, th.Type.Micro, th.Palette.Faint, false, 2)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if t.err == "" {
-					return layout.Dimensions{}
-				}
-				return env.UI.LabelMax(gtx, t.err, th.Type.Small, th.Palette.Error, false, 3)
+				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return env.UI.LabelMax(gtx, t.imageName, th.Type.Micro, th.Palette.Faint, false, 2)
+				})
 			}),
 		)
-	})
+	}
+	return []layout.Widget{encoding, preview}
 }
 
-func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env) {
-	items := t.panelActions()
-	if len(t.panelClicks) < len(items) {
-		t.panelClicks = append(t.panelClicks, make([]widget.Clickable, len(items)-len(t.panelClicks))...)
+func (t *Tool) actionSections(env tool.Env) []layout.Widget {
+	type act struct {
+		id, label, shortcut string
+		variant             ui.ButtonVariant
+		wide                bool
+		run                 func(gtx layout.Context)
 	}
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical, Gap: gtx.Dp(unit.Dp(5))}.Layout(gtx, func() []layout.FlexChild {
-			out := make([]layout.FlexChild, 0, len(items))
-			for i := range items {
-				i := i
-				it := items[i]
-				out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					for t.panelClicks[i].Clicked(gtx) {
-						it.run(gtx)
-					}
-					return env.UI.ActionRow(gtx, &t.panelClicks[i], it.label, it.shortcut, it.variant)
-				}))
+	group := func(title string, acts []act) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			items := make([]ui.GridItem, len(acts))
+			for i, a := range acts {
+				c := t.btn("a." + a.id)
+				for c.Clicked(gtx) {
+					a.run(gtx)
+				}
+				items[i] = ui.GridItem{Click: c, Label: a.label, Shortcut: a.shortcut, Variant: a.variant, Wide: a.wide}
 			}
-			return out
-		}()...)
-	})
+			return env.UI.ActionGrid(gtx, title, 2, items)
+		}
+	}
+	return []layout.Widget{
+		group("CONVERT", []act{
+			{"encode", "Encode", ui.Key("E"), ui.BtnPrimary, false, func(layout.Context) { t.encode() }},
+			{"decode", "Decode", ui.Key("D"), ui.BtnSecondary, false, func(layout.Context) { t.decode() }},
+			{"swap", "Swap panes", ui.Key("Shift+X"), ui.BtnSecondary, true, func(layout.Context) { t.swap() }},
+		}),
+		group("MORE", []act{
+			{"copy", "Copy output", ui.Key("Shift+C"), ui.BtnSecondary, true, t.copy},
+			{"image", "Open image", ui.Key("I"), ui.BtnSecondary, false, func(layout.Context) { t.openImageBar() }},
+			{"clear", "Clear", "", ui.BtnDanger, false, func(layout.Context) { t.clear() }},
+		}),
+	}
+}
+
+// Settings is the Base64 section of the shell's Settings page: the defaults
+// a new session starts with (the panel's toggles change the current one).
+func (t *Tool) Settings() []tool.Setting {
+	b := func(on bool) int {
+		if on {
+			return 1
+		}
+		return 0
+	}
+	save := func(f func(p *prefs.Settings)) {
+		if p, err := prefs.Load(); err == nil {
+			f(&p)
+			_ = prefs.Save(p)
+		}
+	}
+	return []tool.Setting{
+		{Label: "Alphabet", Hint: "Used when encoding · decoding accepts both", Kind: tool.SettingChoice,
+			Options: []string{"URL-safe", "Standard"}, Choice: b(!t.urlSafe), Set: func(v int) {
+				t.urlSafe = v == 0
+				save(func(p *prefs.Settings) { p.Base64Standard = !t.urlSafe })
+			}},
+		{Label: "Wrap output at 76 chars", Hint: "MIME style line breaks", Kind: tool.SettingToggle, On: t.wrap, Set: func(v int) {
+			t.wrap = v == 1
+			save(func(p *prefs.Settings) { p.Base64Wrap = t.wrap })
+		}},
+		{Label: "Line numbers", Hint: "In the input and output panes", Kind: tool.SettingToggle, On: t.lineNums, Set: func(v int) {
+			t.lineNums = v == 1
+			save(func(p *prefs.Settings) { p.Base64LineNumbers = t.lineNums })
+		}},
+	}
 }

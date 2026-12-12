@@ -35,6 +35,9 @@ type Host interface {
 	CaptureKeyboard(on bool)
 	// OpenSearch opens the shell-owned global search palette.
 	OpenSearch()
+	// Notify shows a short toast in the bottom-right corner. It auto-dismisses,
+	// never takes keyboard focus and is safe to call from any goroutine.
+	Notify(msg string, level ui.Level)
 }
 
 // Env is passed to a tool's root view on every frame.
@@ -70,6 +73,40 @@ type Yield func(Hit) bool
 // query changes. A tool must not render or implement its own search UI.
 type Searcher interface {
 	Search(ctx context.Context, query string, yield Yield)
+}
+
+// SettingKind is the control the shell draws for a Setting.
+type SettingKind uint8
+
+const (
+	// SettingToggle is an on/off checkbox; Set receives 1 or 0.
+	SettingToggle SettingKind = iota
+	// SettingChoice is a segmented choice of Options; Set receives the index.
+	SettingChoice
+)
+
+// Setting describes one preference. Tools only describe and apply settings;
+// the shell owns the Settings page and draws every tool's section with the
+// same controls, so settings look the same in every tool.
+type Setting struct {
+	Label string
+	// Hint is one short line under the label.
+	Hint string
+	Kind SettingKind
+	// On is the current value of a toggle.
+	On bool
+	// Options and Choice describe a choice.
+	Options []string
+	Choice  int
+	// Set applies (and persists) a new value.
+	Set func(v int)
+}
+
+// Configurable is optional. A tool with preferences implements it; the
+// shell lists them under the tool's name on the Settings page. Settings is
+// called every frame the page is open, so it reports current values.
+type Configurable interface {
+	Settings() []Setting
 }
 
 // Tool is the whole contract.

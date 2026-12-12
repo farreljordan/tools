@@ -1,12 +1,14 @@
 package json
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -46,17 +48,23 @@ func (t *Tool) loadRawBuffer(d *Document) {
 	t.escapedSrc = d.EscapedSource() != nil
 	t.editErr = d.Err()
 	var text string
-	if t.rawEscaped && t.escapedSrc {
+	switch {
+	case t.rawEscaped && t.escapedSrc:
 		text = string(d.EscapedSource())
 		t.editing = false
-	} else {
+	case d.escapedView && d.Size() <= transformLimit:
+		out, _ := escapeString(d.Data())
+		text = string(out)
+		t.editing = false
+	default:
 		text = string(d.Data())
 	}
 	t.editOriginal = text
 	t.editDirty = false
-	t.editEditor.ReadOnly = !t.editing
-	t.editEditor.SetText(text)
-	t.editEditor.SetCaret(0, 0)
+	t.rawArea.Editor.ReadOnly = !t.editing
+	t.rawArea.Editor.SetText(text)
+	t.rawArea.TextChanged()
+	t.rawArea.Editor.SetCaret(0, 0)
 	t.undoStack = t.undoStack[:0]
 	t.redoStack = t.redoStack[:0]
 	t.lastSnap = text
@@ -73,11 +81,10 @@ func (t *Tool) setRawView(gtx layout.Context, raw bool) {
 		t.setNotice("Raw view is limited to 32MB; this file stays in Tree view.", true)
 		return
 	}
-	if !raw && t.editDirty {
-		t.setNotice("Save with Ctrl+S or Discard before leaving Raw.", true)
+	if raw == t.rawView {
 		return
 	}
-	if raw == t.rawView {
+	if !raw && !t.commitRaw() {
 		return
 	}
 	t.rawView = raw
@@ -93,6 +100,9 @@ func (t *Tool) setRawView(gtx layout.Context, raw bool) {
 			t.host.CaptureKeyboard(false)
 		}
 	}
+	if t.findOpen {
+		t.startFind(gtx)
+	}
 	t.invalidate()
 }
 
@@ -103,6 +113,13 @@ func (t *Tool) setEditing(gtx layout.Context, on bool) {
 		return
 	}
 	if on {
+		if d.escapedView {
+			// Editing works on the JSON; the escaped view comes back with
+			// Escape.
+			d.escapedView = false
+			t.rawDocID = 0
+			t.notify("Editing the JSON · press Escape again when done", ui.LevelInfo)
+		}
 		if !t.rawView {
 			t.rawView = true
 			t.rawEscaped = false
@@ -116,18 +133,17 @@ func (t *Tool) setEditing(gtx layout.Context, on bool) {
 			t.loadRawBuffer(d)
 		}
 		t.editing = true
-		t.editEditor.ReadOnly = false
+		t.rawArea.Editor.ReadOnly = false
 		if t.host != nil {
 			t.host.CaptureKeyboard(true)
 		}
-		gtx.Execute(key.FocusCmd{Tag: &t.editEditor})
+		gtx.Execute(key.FocusCmd{Tag: &t.rawArea.Editor})
 	} else {
-		if t.editDirty {
-			t.setNotice("Save with Ctrl+S or Discard before switching to read-only.", true)
+		if !t.commitRaw() {
 			return
 		}
 		t.editing = false
-		t.editEditor.ReadOnly = true
+		t.rawArea.Editor.ReadOnly = true
 		gtx.Execute(key.FocusCmd{})
 		if t.host != nil {
 			t.host.CaptureKeyboard(false)
@@ -154,10 +170,6 @@ func (t *Tool) enterEdit(gtx layout.Context) {
 }
 
 func (t *Tool) exitEdit(gtx layout.Context) {
-	if t.editDirty {
-		t.setNotice("Save with Ctrl+S or Discard from the menu.", true)
-		return
-	}
 	t.setEditing(gtx, false)
 }
 
@@ -174,6 +186,7 @@ func (t *Tool) discardEdit(gtx layout.Context) {
 		t.host.CaptureKeyboard(false)
 		t.host.Invalidate()
 	}
+	t.notify("Discarded unsaved edits", ui.LevelInfo)
 }
 
 // toggleEscapedView switches the Raw pane between the JSON payload and the
@@ -183,8 +196,7 @@ func (t *Tool) toggleEscapedView(gtx layout.Context) {
 	if d == nil || d.EscapedSource() == nil {
 		return
 	}
-	if t.editDirty {
-		t.setNotice("Save with Ctrl+S or Discard before changing the Raw source.", true)
+	if !t.commitRaw() {
 		return
 	}
 	t.rawView = true
@@ -194,43 +206,106 @@ func (t *Tool) toggleEscapedView(gtx layout.Context) {
 	t.invalidate()
 }
 
+// Raw text undo. Typing is grouped into bursts: a pause of more than
+// undoGroup starts a new undo step. Snapshots are bounded in count and bytes
+// so large documents cannot pile up copies.
+const (
+	undoGroup    = 600 * time.Millisecond
+	undoMaxSteps = 200
+	undoMaxBytes = 64 << 20
+)
+
 func (t *Tool) pushSnapshot() {
-	text := t.editEditor.Text()
+	text := t.rawArea.Editor.Text()
 	if text == t.lastSnap {
 		return
 	}
-	if time.Since(t.lastSnapAt) < 350*time.Millisecond {
-		return
-	}
-	t.undoStack = append(t.undoStack, t.lastSnap)
-	if len(t.undoStack) > 100 {
-		t.undoStack = t.undoStack[1:]
+	if len(t.undoStack) == 0 || time.Since(t.lastSnapAt) > undoGroup {
+		t.undoStack = append(t.undoStack, t.lastSnap)
+		total := 0
+		for _, s := range t.undoStack {
+			total += len(s)
+		}
+		for len(t.undoStack) > 1 && (len(t.undoStack) > undoMaxSteps || total > undoMaxBytes) {
+			total -= len(t.undoStack[0])
+			t.undoStack = t.undoStack[1:]
+		}
 	}
 	t.redoStack = t.redoStack[:0]
 	t.lastSnap = text
 	t.lastSnapAt = time.Now()
 }
 
-func (t *Tool) undo() {
+func (t *Tool) undo() bool {
 	if len(t.undoStack) == 0 {
-		return
+		return false
 	}
-	t.redoStack = append(t.redoStack, t.editEditor.Text())
+	t.redoStack = append(t.redoStack, t.rawArea.Editor.Text())
 	text := t.undoStack[len(t.undoStack)-1]
 	t.undoStack = t.undoStack[:len(t.undoStack)-1]
-	t.editEditor.SetText(text)
-	t.editDirty = text != t.editOriginal
+	t.setRawText(text)
+	return true
 }
 
-func (t *Tool) redo() {
+func (t *Tool) redo() bool {
 	if len(t.redoStack) == 0 {
-		return
+		return false
 	}
-	t.undoStack = append(t.undoStack, t.editEditor.Text())
+	t.undoStack = append(t.undoStack, t.rawArea.Editor.Text())
 	text := t.redoStack[len(t.redoStack)-1]
 	t.redoStack = t.redoStack[:len(t.redoStack)-1]
-	t.editEditor.SetText(text)
+	t.setRawText(text)
+	return true
+}
+
+// setRawText replaces the Raw buffer for undo/redo and puts the caret where
+// the two texts first differ, so the change is in view.
+func (t *Tool) setRawText(text string) {
+	cur := t.rawArea.Editor.Text()
+	n := 0
+	for n < len(cur) && n < len(text) && cur[n] == text[n] {
+		n++
+	}
+	for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	caret := utf8.RuneCountInString(text[:n])
+	t.rawArea.TextChanged()
+	t.rawArea.Editor.SetText(text)
+	t.rawArea.Editor.SetCaret(caret, caret)
+	t.lastSnap = text
+	t.lastSnapAt = time.Time{}
 	t.editDirty = text != t.editOriginal
+	if len(text) <= 512<<10 {
+		t.editErr = validate([]byte(text))
+	}
+	t.invalidate()
+}
+
+// canUndo reports whether Undo has something to do: typing in Raw first,
+// then whole-document steps (transforms, applied edits).
+func (t *Tool) canUndo(d *Document) bool {
+	if t.rawView && t.editing && len(t.undoStack) > 0 {
+		return true
+	}
+	return d != nil && (len(d.history) > 0 || d.escapedView)
+}
+
+// undoAction is the Undo button and Cmd/Ctrl+Z (Shift for redo).
+func (t *Tool) undoAction(gtx layout.Context, redo bool) {
+	if t.rawView && t.editing {
+		if redo {
+			t.redo()
+			return
+		}
+		if t.undo() {
+			return
+		}
+	}
+	if redo {
+		return
+	}
+	t.undoTransform(gtx)
 }
 
 func writeAtomic(path string, data []byte) error {
@@ -255,112 +330,173 @@ func writeAtomic(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-func (t *Tool) saveEdit(gtx layout.Context) {
+// saveAction is the Save button and Cmd/Ctrl+S. Raw edits are applied first.
+// Library documents are written in place, files opened from disk are written
+// back to that file, and new or pasted documents open the Library save
+// dialog (name + folder) so nothing ever asks for an OS path.
+func (t *Tool) saveAction(gtx layout.Context) {
+	if t.Active() == nil {
+		return
+	}
+	if !t.commitRaw() {
+		return
+	}
 	d := t.Active()
-	if d == nil {
-		return
+	switch {
+	case d.libraryPath != "":
+		name := strings.TrimSuffix(filepath.Base(d.libraryPath), ".json")
+		if err := t.saveActiveAs(d.libraryGroup, name); err != nil {
+			t.notify("Save failed: "+err.Error(), ui.LevelError)
+			return
+		}
+		t.notifySaved("Saved · " + d.libraryGroup + " / " + name)
+	case d.diskPath != "":
+		if !d.modified {
+			t.notify("No changes to save", ui.LevelInfo)
+			return
+		}
+		if err := writeAtomic(d.diskPath, d.Data()); err != nil {
+			t.notify("Save failed: "+err.Error(), ui.LevelError)
+			return
+		}
+		d.modified = false
+		t.notifySaved("Saved to " + filepath.Base(d.diskPath))
+	default:
+		t.startSave(gtx)
 	}
-	if t.rawEscaped {
-		t.setNotice("Escaped source is read-only. Switch to JSON to edit.", true)
-		return
-	}
-	text := t.editEditor.Text()
-	if err := validate([]byte(text)); err != nil {
-		t.editErr = err
-		t.setNotice("Not saved: invalid JSON", true)
-		t.invalidate()
-		return
-	}
-	target := d.Path
-	if d.libraryPath != "" {
-		target = d.libraryPath
-	}
-	if err := writeAtomic(target, []byte(text)); err != nil {
-		t.setNotice("Save failed: "+err.Error(), true)
-		t.invalidate()
-		return
-	}
-	id := d.ID
-	label, group, libPath, tempPath := d.label, d.libraryGroup, d.libraryPath, d.tempPath
-	nd, err := openDocument(id, target)
-	if err != nil {
-		t.setNotice("Reopen failed: "+err.Error(), true)
-		return
-	}
-	nd.label, nd.libraryGroup, nd.libraryPath, nd.tempPath = label, group, libPath, tempPath
-	t.mu.Lock()
-	t.docs[t.active] = nd
-	t.mu.Unlock()
-	d.Close()
-	t.editDirty = false
-	t.editErr = nil
-	t.editOriginal = text
-	t.lastSnap = text
-	t.selRow = 0
-	t.dirty = true
-	t.rebuild()
-	t.loadRawBuffer(nd)
-	t.editEditor.ReadOnly = !t.editing
-	t.copyNote = "Saved"
-	t.copyAt = time.Now()
-	t.copyErr = false
 	t.invalidate()
 }
 
-// rawPane draws the Raw view. The same editor is used read-only or editable so
-// selection, scrolling and copy shortcuts keep working in both modes.
+// notifySaved confirms a save, warning when the saved text is not valid JSON
+// yet (saving is allowed so work in progress is never lost).
+func (t *Tool) notifySaved(msg string) {
+	if d := t.Active(); d != nil && d.Err() != nil {
+		off, _ := parseOff(d.Err())
+		line, _, _, _ := LineCol(d.Data(), off)
+		t.notify(fmt.Sprintf("%s · not valid JSON yet (line %d)", msg, line), ui.LevelWarning)
+		return
+	}
+	t.notify(msg, ui.LevelSuccess)
+}
+
+// gotoError puts the Raw caret on the reported error, turning editing on.
+func (t *Tool) gotoError(gtx layout.Context, err error) {
+	if err == nil {
+		return
+	}
+	if !t.rawView || !t.editing {
+		t.enterEdit(gtx)
+	}
+	if !t.editing {
+		return
+	}
+	off, _ := parseOff(err)
+	text := t.rawArea.Editor.Text()
+	if off > len(text) {
+		off = len(text)
+	}
+	if off < 0 {
+		off = 0
+	}
+	r := utf8.RuneCountInString(text[:off])
+	t.rawArea.Editor.SetCaret(r, r)
+	gtx.Execute(key.FocusCmd{Tag: &t.rawArea.Editor})
+}
+
+// rawState describes the Raw view in one short chip.
+func (t *Tool) rawState(d *Document) (string, ui.Level) {
+	err := d.Err()
+	if t.editing {
+		err = t.editErr
+	}
+	switch {
+	case err != nil:
+		// Cache per error value: building it needs the editor text, which is
+		// a full copy of the buffer.
+		if t.errLabelFor != err {
+			off, msg := parseOff(err)
+			src := d.Data()
+			if t.editing {
+				src = []byte(t.rawArea.Editor.Text())
+			}
+			line, col, _, _ := LineCol(src, off)
+			t.errLabelFor = err
+			t.errLabel = fmt.Sprintf("Invalid · line %d, col %d · %s", line, col, msg)
+		}
+		return t.errLabel, ui.LevelError
+	case t.rawEscaped:
+		return "Original escaped text · read-only", ui.LevelWarning
+	case t.editing && t.editDirty:
+		return "Edited · applies on Tree, Save or any transform", ui.LevelWarning
+	case t.editing:
+		return "Editing", ui.LevelSuccess
+	case d.escapedView || (d.Size() > 0 && d.Data()[0] == '"'):
+		return "Escaped JSON string · ready to copy", ui.LevelSuccess
+	default:
+		return "Read-only", ui.LevelInfo
+	}
+}
+
+// rawPane draws the Raw view: a fixed-height status strip (so errors never
+// push the text down) above the editor. The same editor is used read-only or
+// editable so selection, scrolling and copy keep working in both modes.
 func (t *Tool) rawPane(gtx layout.Context, env tool.Env, d *Document) {
 	th := env.Theme
 	ui.Fill(gtx, th.Palette.Bg, image.Rectangle{Max: gtx.Constraints.Max})
-	if env.Active && t.editing && !t.findOpen && !gtx.Focused(&t.editEditor) {
-		gtx.Execute(key.FocusCmd{Tag: &t.editEditor})
+	if env.Active && (t.editing || t.rawFocus) && !t.findOpen && !t.libraryOpen && !t.renameBar && !gtx.Focused(&t.rawArea.Editor) {
+		gtx.Execute(key.FocusCmd{Tag: &t.rawArea.Editor})
 	}
-	layout.Inset{Left: unit.Dp(18), Right: unit.Dp(18), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				status := "RAW · READ-ONLY"
-				c := th.Palette.Faint
-				hint := "Click Edit to change it, or copy the text as-is"
-				switch {
-				case t.rawEscaped:
-					status = "RAW · ESCAPED SOURCE · READ-ONLY"
-					c = th.Palette.Warning
-					hint = "This is exactly what was pasted"
-				case t.editing && t.editDirty:
-					status = "RAW · EDITED · NOT SAVED"
-					c = th.Palette.Warning
-					hint = "Ctrl+Z undo   Ctrl+S save   Ctrl+F find"
-				case t.editing:
-					status = "RAW · EDITABLE"
-					c = th.Palette.Success
-					hint = "Ctrl+Z undo   Ctrl+S save   Ctrl+F find"
-				}
-				if t.editErr != nil {
-					status += " · INVALID"
-					c = th.Palette.Error
-				}
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, status, th.Type.Micro, c, false)
-					}),
+	t.rawFocus = false
+	stripH := gtx.Dp(unit.Dp(34))
+	strip := image.Rect(0, 0, gtx.Constraints.Max.X, stripH)
+	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, stripH-1, strip.Max.X, stripH))
+	label, level := t.rawState(d)
+	err := d.Err()
+	if t.editing {
+		err = t.editErr
+	}
+	for t.btn("raw.goto").Clicked(gtx) {
+		t.gotoError(gtx, err)
+	}
+	ui.CenterRow(gtx, strip, unit.Dp(14), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, hint, th.Type.Micro, th.Palette.Faint, false)
+						return env.UI.Chip(gtx, label, level)
 					}),
 				)
 			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ed := materialEditor(env, &t.editEditor, "")
-				ed.Color = th.Palette.Fg
-				ed.TextSize = th.Type.Code
-				ed.Font = ui.Face(true)
-				return ed.Layout(gtx)
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if err == nil {
+					hint := ui.Key("E") + " edit   " + ui.Key("S") + " save"
+					if t.editing {
+						hint = ui.Key("Z") + " undo   " + ui.Key("1") + " tree"
+					}
+					if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(200)) {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, hint, th.Type.Micro, th.Palette.Faint, false)
+					})
+				}
+				return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return env.UI.Button(gtx, t.btn("raw.goto"), ui.ButtonStyle{Label: "Go to error", Compact: true, Variant: ui.BtnGhost})
+				})
 			}),
 		)
 	})
+	body := image.Rect(0, stripH, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
+	// A selection made by search is drawn in the match colour so it stands
+	// out; a selection the user drags stays normal.
+	st := ui.CodeAreaStyle{LineNumbers: t.lineNums}
+	if a, b := t.rawArea.Editor.Selection(); a != b && [2]int{min(a, b), max(a, b)} == t.matchSel {
+		st.SelectionColor = th.Palette.MatchBg
+	}
+	rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
+		return env.UI.CodeArea(gtx, &t.rawArea, st)
+	})
+	t.rawContextArea(gtx, body)
 }
 
 func (t *Tool) newDocument(gtx layout.Context) {
@@ -379,22 +515,23 @@ func (t *Tool) newDocument(gtx layout.Context) {
 	t.rawEscaped = false
 	t.editing = true
 	t.loadRawBuffer(d)
-	t.editEditor.ReadOnly = false
+	t.rawArea.Editor.ReadOnly = false
 	if t.host != nil {
 		t.host.CaptureKeyboard(true)
 	}
-	gtx.Execute(key.FocusCmd{Tag: &t.editEditor})
+	gtx.Execute(key.FocusCmd{Tag: &t.rawArea.Editor})
 }
 
 func (t *Tool) handleRawKeys(gtx layout.Context) {
 	if t.editing {
 		for {
-			ev, ok := t.editEditor.Update(gtx)
+			ev, ok := t.rawArea.Editor.Update(gtx)
 			if !ok {
 				break
 			}
 			if _, ok := ev.(widget.ChangeEvent); ok {
-				text := t.editEditor.Text()
+				t.rawArea.TextChanged()
+				text := t.rawArea.Editor.Text()
 				t.editDirty = text != t.editOriginal
 				t.pushSnapshot()
 				if len(text) <= 512<<10 {
@@ -404,94 +541,19 @@ func (t *Tool) handleRawKeys(gtx layout.Context) {
 			}
 		}
 	}
-	filters := []key.Filter{
-		{Name: "S", Required: key.ModShortcut},
-		{Name: "F", Required: key.ModShortcut},
-		{Name: "E", Required: key.ModShortcut},
-		{Name: key.NameEscape},
-	}
-	if t.editing {
-		filters = append(filters,
-			key.Filter{Name: "Z", Required: key.ModShortcut},
-			key.Filter{Name: "Y", Required: key.ModShortcut},
-			key.Filter{Name: "N", Required: key.ModShortcut},
-		)
-	} else {
-		filters = append(filters,
-			key.Filter{Name: "E"},
-			key.Filter{Name: "C"},
-			key.Filter{Name: "S"},
-			key.Filter{Name: "F"},
-			key.Filter{Name: "L"},
-			key.Filter{Name: "T"},
-			key.Filter{Name: "R"},
-		)
-	}
-	var evs []event.Filter
-	for _, f := range filters {
-		evs = append(evs, f)
-	}
+	// Raw has no single-letter shortcuts, even read-only: letters always type
+	// (or do nothing) and every command needs Cmd/Ctrl.
 	for {
-		ev, ok := gtx.Event(evs...)
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
 			break
 		}
-		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
-			continue
-		}
-		switch {
-		case e.Name == key.NameEscape:
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
 			if t.editing {
 				t.exitEdit(gtx)
 			} else {
 				t.setRawView(gtx, false)
 			}
-		case e.Name == "S":
-			t.saveAction(gtx)
-		case e.Name == "F":
-			t.openFind(gtx)
-		case e.Name == "E" && e.Modifiers.Contain(key.ModShortcut):
-			t.toggleEditing(gtx)
-		case e.Name == "E":
-			t.toggleEscapedView(gtx)
-		case e.Name == "C":
-			t.copyRaw(gtx)
-		case e.Name == "L":
-			t.openLibrary(gtx)
-		case e.Name == "T":
-			t.setRawView(gtx, false)
-		case e.Name == "R":
-			t.setRawView(gtx, true)
-		case e.Name == "Z":
-			t.undo()
-		case e.Name == "Y":
-			t.redo()
-		case e.Name == "N":
-			if !t.editDirty {
-				t.newDocument(gtx)
-			}
 		}
-	}
-}
-
-// saveAction is the toolbar/Ctrl+S action. Pasted documents are written to
-// their temp buffer first, then the Library picker opens so the result is
-// actually stored. Editing an already-saved library file writes it in place.
-func (t *Tool) saveAction(gtx layout.Context) {
-	d := t.Active()
-	if d == nil {
-		return
-	}
-	if !t.editing {
-		t.startSave(gtx)
-		return
-	}
-	t.saveEdit(gtx)
-	if t.editDirty {
-		return
-	}
-	if nd := t.Active(); nd != nil && nd.tempPath != "" {
-		t.startSave(gtx)
 	}
 }

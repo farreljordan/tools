@@ -17,7 +17,7 @@ RM := rm -rf
 GUI_LDFLAGS :=
 endif
 
-.PHONY: run build test fmt vet clean windows macos gates
+.PHONY: run build test fmt vet clean windows macos gates shots
 
 run:
 	go run .
@@ -60,3 +60,8 @@ endif
 # Linux/Xvfb measurement scripts; see docs/GATES.md.
 gates:
 	scripts/gates.sh
+
+# Headless end-to-end workflow + screenshots (needs a GPU, no window system).
+SHOTS_DIR ?= docs/shots
+shots:
+	TOOLS_SHOTS=$(SHOTS_DIR) go test ./internal/shell -run TestScreenshots -count=1 -v

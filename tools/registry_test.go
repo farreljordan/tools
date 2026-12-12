@@ -1,5 +1,3 @@
-//go:build !stubtools
-
 package tools
 
 import "testing"

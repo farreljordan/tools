@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -31,7 +32,7 @@ func (t *Tool) closeFind(gtx layout.Context) {
 	t.cancelFind()
 	t.findMu.Lock()
 	t.findHits = nil
-	t.findRender = nil
+	t.hlQuery = ""
 	t.findQuery = ""
 	t.findDone = true
 	t.findMu.Unlock()
@@ -57,6 +58,7 @@ func (t *Tool) startFind(gtx layout.Context) {
 	t.findMu.Lock()
 	t.findQuery = q
 	t.findSel = 0
+	t.findCur = 0
 	t.findDone = false
 	t.findHits = nil
 	t.findSeq++
@@ -69,10 +71,19 @@ func (t *Tool) startFind(gtx layout.Context) {
 		t.findMu.Unlock()
 		return
 	}
-	if t.editing {
+	if t.rawView {
+		// Raw searches the text on screen (edited, escaped or not), so the
+		// count and the selection always match what is visible.
+		n := strings.Count(asciiLower(t.rawArea.Editor.Text()), strings.ToLower(q))
 		t.findMu.Lock()
 		t.findDone = true
+		t.findTextCount = n
 		t.findMu.Unlock()
+		// Typing more of the query keeps the current match if it still fits.
+		a, b := t.rawArea.Editor.Selection()
+		a = min(a, b)
+		t.rawArea.Editor.SetCaret(a, a)
+		t.findInEditorText(true)
 		return
 	}
 	d := t.Active()
@@ -122,18 +133,8 @@ func (t *Tool) findSnapshot() (hits []tool.Hit, sel int, done bool, query string
 	return append([]tool.Hit(nil), t.findHits...), t.findSel, t.findDone, t.findQuery
 }
 
-func (t *Tool) findHighlight() map[int]bool {
-	t.findMu.Lock()
-	defer t.findMu.Unlock()
-	m := make(map[int]bool, len(t.findHits))
-	for _, h := range t.findHits {
-		m[h.Target] = true
-	}
-	return m
-}
-
 func (t *Tool) activateFind(h tool.Host) {
-	if t.editing {
+	if t.rawView {
 		t.findInEditorText(true)
 		return
 	}
@@ -146,13 +147,14 @@ func (t *Tool) activateFind(h tool.Host) {
 		t.findSel = 0
 	}
 	h0 := t.findHits[t.findSel]
+	t.findCur = t.findSel + 1
 	t.findSel = (t.findSel + 1) % len(t.findHits)
 	t.findMu.Unlock()
 	h0.Action(h)
 }
 
 func (t *Tool) prevFind(h tool.Host) {
-	if t.editing {
+	if t.rawView {
 		t.findInEditorText(false)
 		return
 	}
@@ -169,12 +171,25 @@ func (t *Tool) findBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	ui.Fill(gtx, th.Palette.Panel, rect)
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
 	hits, _, done, query := t.findSnapshot()
+	nHits := len(hits)
+	t.findMu.Lock()
+	cur := t.findCur
+	if t.rawView {
+		nHits = t.findTextCount
+	}
+	t.findMu.Unlock()
 	count := ""
 	if query != "" {
-		if done {
-			count = fmt.Sprintf("%d matches", len(hits))
+		if done && cur > 0 && cur <= nHits {
+			// Which match is on screen, e.g. "2 / 15".
+			count = fmt.Sprintf("%d / %d", cur, nHits)
+		} else if done {
+			count = fmt.Sprintf("%d matches", nHits)
+			if nHits == 1 {
+				count = "1 match"
+			}
 		} else {
-			count = fmt.Sprintf("%d+ …", len(hits))
+			count = fmt.Sprintf("%d+ …", nHits)
 		}
 	}
 	ui.CenterRow(gtx, rect, unit.Dp(12), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
@@ -203,19 +218,19 @@ func (t *Tool) findBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 				for t.findPrev.Clicked(gtx) {
 					t.prevFind(env.Host)
 				}
-				return env.UI.IconButton(gtx, &t.findPrev, "↑", "Previous match", 24, false)
+				return env.UI.IconBtn(gtx, &t.findPrev, ui.IconUp, "Previous match", "", 24, false)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.findNext.Clicked(gtx) {
 					t.activateFind(env.Host)
 				}
-				return env.UI.IconButton(gtx, &t.findNext, "↓", "Next match", 24, false)
+				return env.UI.IconBtn(gtx, &t.findNext, ui.IconDown, "Next match", "Enter", 24, false)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.findClose.Clicked(gtx) {
 					t.closeFind(gtx)
 				}
-				return env.UI.IconButton(gtx, &t.findClose, "×", "Close find", 24, false)
+				return env.UI.IconBtn(gtx, &t.findClose, ui.IconClose, "Close find", "Esc", 24, false)
 			}),
 		)
 	})
@@ -254,24 +269,32 @@ func (t *Tool) handleFindKeys(gtx layout.Context) {
 
 // findInEditorText uses the editor's own text for Ctrl+F while editing.
 func (t *Tool) findInEditorText(forward bool) bool {
-	q := strings.ToLower(t.findEditor.Text())
+	q := asciiLower(t.findEditor.Text())
 	if q == "" {
 		return false
 	}
-	text := t.editEditor.Text()
-	start, _ := t.editEditor.Selection()
-	hay := strings.ToLower(text)
+	// The editor speaks runes, strings speak bytes: convert both ways. ASCII
+	// lowering keeps byte offsets identical between text and hay.
+	text := t.rawArea.Editor.Text()
+	hay := asciiLower(text)
+	selStart, selEnd := t.rawArea.Editor.Selection()
+	if selEnd < selStart {
+		selStart, selEnd = selEnd, selStart
+	}
+	from := runeToByte(text, selStart)
 	var idx int
 	if forward {
-		idx = strings.Index(hay[start:], q)
-		if idx < 0 {
+		if selEnd > selStart {
+			from = runeToByte(text, selStart+1)
+		}
+		idx = strings.Index(hay[from:], q)
+		if idx >= 0 {
+			idx += from
+		} else {
 			idx = strings.Index(hay, q)
 		}
-		if idx >= 0 {
-			idx += start
-		}
 	} else {
-		idx = strings.LastIndex(hay[:start], q)
+		idx = strings.LastIndex(hay[:from], q)
 		if idx < 0 {
 			idx = strings.LastIndex(hay, q)
 		}
@@ -279,6 +302,31 @@ func (t *Tool) findInEditorText(forward bool) bool {
 	if idx < 0 {
 		return false
 	}
-	t.editEditor.SetCaret(idx, idx+len(q))
+	s := utf8.RuneCountInString(text[:idx])
+	e := s + utf8.RuneCountInString(text[idx:idx+len(q)])
+	t.rawArea.Editor.SetCaret(e, s)
+	t.matchSel = [2]int{s, e}
+	n := strings.Count(hay[:idx], q) + 1
+	t.findMu.Lock()
+	t.findCur = n
+	t.findMu.Unlock()
 	return true
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		b[i] = lowerByte(c)
+	}
+	return string(b)
+}
+
+func runeToByte(s string, r int) int {
+	for i := range s {
+		if r == 0 {
+			return i
+		}
+		r--
+	}
+	return len(s)
 }

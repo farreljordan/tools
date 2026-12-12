@@ -3,10 +3,10 @@
 Host: Linux, 2 vCPU, 3.6GB RAM, software OpenGL via Xvfb. Commands are reproducible with
 `scripts/gate*.sh`.
 
-## G0 — shell, five stub tools, under 60MB idle
+## G0 — shell under 60MB idle
 
 ```sh
-scripts/gate0.sh   # builds with -tags stubtools and runs the live window
+scripts/gate0.sh   # builds, tests and runs the live window
 ```
 
 ```
@@ -16,8 +16,8 @@ total RSS   138MB     (82MB shared Mesa/LLVM software-renderer pages)
 layout      avg 72µs, worst 1.01ms over 200 frames
 ```
 
-The tagged build registers JSON + Base64 + the five contract stubs. The default build
-registers only the two real tools. `scripts/check-modularity.sh` deletes a stub and rebuilds.
+The app registers JSON and Base64. `scripts/check-modularity.sh` deletes the Base64
+folder and its registration lines in a copy, then builds and tests the rest.
 
 ## G1 — 2GB mmap, RSS, expand
 
@@ -65,3 +65,28 @@ RSS  9.5MB
 ```
 
 The mmap itself is virtual; per-file heap state is a few pointers/tab metadata.
+
+## UI workflow and screenshots
+
+```sh
+make shots     # TOOLS_SHOTS=docs/shots go test ./internal/shell -run TestScreenshots -v
+```
+
+Renders the real shell with `gpu/headless` and drives it through Gio's input
+router (clicks by accessibility label, key/text events, fake clipboard), so it
+runs without Xvfb on macOS (Metal), Linux (EGL) and Windows (D3D11). Each of
+840×560 and 1600×1000, light and dark, 100% and 125% text runs and asserts:
+paste escaped JSON → tree → edit a value → Raw → edit with a mistake (inline
+error, nothing shifts) → pretty → minify → escape → copy (clipboard checked)
+→ unescape → save to the Library → close → reopen from the Library → search.
+
+Measured on an Apple M1 (macOS, Metal), Go 1.26:
+
+```
+workflow + 75 screenshots   ~20s for all six variants
+shell layout (CPU)          avg 65µs, worst 1.2ms over 200 frames
+app heap after layout       6.0MB
+```
+
+The mmap, lazy indexing and search code paths are unchanged; Raw editing and
+in-place transforms stay limited to 32MB documents.

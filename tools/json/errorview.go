@@ -2,52 +2,17 @@ package json
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"image/color"
 	"strconv"
 
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
 )
 
-func (t *Tool) errorBanner(gtx layout.Context, env tool.Env, d *Document, err error) {
-	th := env.Theme
-	rect := image.Rectangle{Max: gtx.Constraints.Max}
-	ui.Fill(gtx, th.Palette.Panel, rect)
-	ui.Fill(gtx, th.Palette.Error, image.Rect(0, 0, gtx.Dp(3), rect.Max.Y))
-	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-
-	off, msg := parseOff(err)
-	data := d.Data()
-	line, col, start, end := LineCol(data, off)
-	if col < 1 {
-		col = 1
-	}
-	lineText, prefix := windowLine(data, start, end, col)
-
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	layout.Inset{Left: unit.Dp(16), Right: unit.Dp(14), Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, fmt.Sprintf("Invalid JSON  ·  line %d, column %d", line, col), th.Type.Body, th.Palette.Error, false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, msg, th.Type.Small, th.Palette.Muted, false)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.codeLine(gtx, env, line, lineText, prefix, th.Palette.Error)
-			}),
-		)
-	})
-}
-
-// windowLine bounds the excerpt and returns the text before the bad column.
 func windowLine(data []byte, start, end, col int) (line, prefix string) {
 	if start < 0 || start > len(data) {
 		return "", ""

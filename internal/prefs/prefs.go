@@ -24,15 +24,35 @@ type Settings struct {
 	FontScale      int      `json:"font_scale,omitempty"`
 	JSONView       string   `json:"json_view,omitempty"`
 	JSONEditable   bool     `json:"json_editable,omitempty"`
+	// JSONHideLineNumbers is stored inverted so line numbers default to on.
+	JSONHideLineNumbers bool `json:"json_hide_line_numbers,omitempty"`
+	// Base64 defaults. Stored so the zero value is the default (URL-safe,
+	// no wrapping, no line numbers, panel shown).
+	Base64Standard    bool `json:"base64_standard,omitempty"`
+	Base64Wrap        bool `json:"base64_wrap,omitempty"`
+	Base64LineNumbers bool `json:"base64_line_numbers,omitempty"`
+	Base64PanelWidth  int  `json:"base64_panel_width,omitempty"`
 }
 
-func path() (string, error) {
+// Dir returns the app's config folder. TOOLS_CONFIG_DIR overrides it, which
+// keeps tests and screenshot runs away from the user's real settings and
+// library on every OS (os.UserConfigDir ignores XDG_CONFIG_HOME on macOS and
+// Windows).
+func Dir() (string, error) {
+	if d := os.Getenv("TOOLS_CONFIG_DIR"); d != "" {
+		return d, os.MkdirAll(d, 0o755)
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
 	dir = filepath.Join(dir, "tools")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	return dir, os.MkdirAll(dir, 0o755)
+}
+
+func path() (string, error) {
+	dir, err := Dir()
+	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "settings.json"), nil

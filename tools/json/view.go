@@ -1,19 +1,16 @@
 package json
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"io"
-	"runtime"
 	"strings"
-	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/clipboard"
-	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -23,195 +20,11 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/farreljordan/tools/internal/filepick"
 	"github.com/farreljordan/tools/internal/prefs"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
 )
-
-func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
-	t.host = env.Host
-	event.Op(gtx.Ops, &t.pasteTag)
-	event.Op(gtx.Ops, &t.detailTag)
-	t.handleDetailDrag(gtx)
-	if env.Active {
-		t.handleKeys(gtx)
-	}
-	t.rebuild()
-	d := t.Active()
-	if d != nil {
-		t.escapedSrc = d.EscapedSource() != nil
-	}
-
-	// Tab strip is always present so the + menu is reachable even with no docs.
-	tabH := gtx.Dp(unit.Dp(44))
-	rectLayout(gtx, image.Rect(0, 0, gtx.Constraints.Max.X, tabH), func(gtx layout.Context) layout.Dimensions {
-		t.tabsBar(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, tabH))
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	})
-	y := tabH
-
-	if d == nil {
-		body := image.Rect(0, y, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
-		if body.Dy() > 0 {
-			rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
-				t.drawEmpty(gtx, env)
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			})
-		}
-		if t.openBar {
-			barH := gtx.Dp(unit.Dp(52))
-			barRect := image.Rect(0, y, gtx.Constraints.Max.X, y+barH)
-			rectLayout(gtx, barRect, func(gtx layout.Context) layout.Dimensions {
-				t.pathBar(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			})
-			if env.Active && !gtx.Focused(&t.pathEd) {
-				t.pathFocus = true
-			}
-		}
-		if t.pendingClose >= 0 {
-			t.pendingClose = -1
-		}
-		if t.newMenuOpen {
-			t.newTabMenu(gtx, env)
-		}
-		if t.libraryOpen {
-			t.libraryOverlay(gtx, env)
-		}
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	}
-	if t.openBar && env.Active && !gtx.Focused(&t.pathEd) {
-		t.pathFocus = true
-	}
-	if t.findOpen {
-		findH := gtx.Dp(unit.Dp(42))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+findH), func(gtx layout.Context) layout.Dimensions {
-			t.findBar(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, findH))
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += findH
-	}
-	if t.renameBar {
-		barH := gtx.Dp(unit.Dp(52))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+barH), func(gtx layout.Context) layout.Dimensions {
-			t.renameBarView(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += barH
-	}
-	if t.deleteConfirm {
-		barH := gtx.Dp(unit.Dp(52))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+barH), func(gtx layout.Context) layout.Dimensions {
-			t.deleteBarView(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += barH
-	}
-	if t.openBar {
-		barH := gtx.Dp(unit.Dp(56))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+barH), func(gtx layout.Context) layout.Dimensions {
-			t.pathBar(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += barH
-	}
-	if t.saveBar {
-		barH := gtx.Dp(unit.Dp(56))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+barH), func(gtx layout.Context) layout.Dimensions {
-			t.saveBarView(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += barH
-	}
-	// Toolbar.
-	toolbarH := gtx.Dp(unit.Dp(48))
-	rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+toolbarH), func(gtx layout.Context) layout.Dimensions {
-		t.toolbar(gtx, env, d, image.Rect(0, 0, gtx.Constraints.Max.X, toolbarH))
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	})
-	y += toolbarH
-	err := d.Err()
-	if t.editing {
-		err = t.editErr
-	}
-	if err != nil {
-		errH := gtx.Dp(unit.Dp(118))
-		rectLayout(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+errH), func(gtx layout.Context) layout.Dimensions {
-			t.errorBanner(gtx, env, d, err)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		y += errH
-	}
-
-	// Tree + detail.
-	detailW := 0
-	if t.rightOpen {
-		detailW = gtx.Dp(unit.Dp(t.detailW))
-		if detailW > gtx.Constraints.Max.X/2 {
-			detailW = gtx.Constraints.Max.X / 2
-		}
-		if detailW < gtx.Dp(unit.Dp(180)) {
-			detailW = gtx.Dp(unit.Dp(180))
-		}
-	}
-	statusH := gtx.Dp(unit.Dp(28))
-	body := image.Rect(0, y, gtx.Constraints.Max.X, gtx.Constraints.Max.Y-statusH)
-	floatRect := body
-	if body.Dy() > 0 && t.rawView {
-		if t.rawDocID != d.ID {
-			t.loadRawBuffer(d)
-		}
-		rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
-			t.rawPane(gtx, env, d)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-	} else if body.Dy() > 0 {
-		split := body.Max.X - detailW
-		tree := image.Rect(body.Min.X, body.Min.Y, split, body.Max.Y)
-		detail := image.Rect(split, body.Min.Y, body.Max.X, body.Max.Y)
-		floatRect = tree
-		rectLayout(gtx, tree, func(gtx layout.Context) layout.Dimensions {
-			t.tree(gtx, env, d)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		ui.Fill(gtx, env.Theme.Palette.BorderSoft, image.Rect(split, body.Min.Y, split+1, body.Max.Y))
-		if t.rightOpen {
-			rectLayout(gtx, detail, func(gtx layout.Context) layout.Dimensions {
-				t.detail(gtx, env, d)
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			})
-		}
-	}
-
-	if t.rightTab == 0 && !t.findOpen && floatRect.Dy() > gtx.Dp(unit.Dp(240)) {
-		if t.rawView {
-			t.rawFloatingBar(gtx, env, d, floatRect)
-		} else {
-			t.floatingBar(gtx, env, d, floatRect)
-		}
-	}
-	status := image.Rect(0, gtx.Constraints.Max.Y-statusH, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
-	rectLayout(gtx, status, func(gtx layout.Context) layout.Dimensions {
-		t.statusBar(gtx, env, d, image.Rect(0, 0, status.Dx(), status.Dy()))
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	})
-
-	if t.pendingClose >= 0 {
-		i := t.pendingClose
-		t.pendingClose = -1
-		t.closeDoc(i)
-	}
-	if t.newMenuOpen {
-		t.newTabMenu(gtx, env)
-	}
-	if t.menuOpen {
-		t.menuOverlay(gtx, env)
-	}
-	if t.libraryOpen {
-		t.libraryOverlay(gtx, env)
-	}
-	return layout.Dimensions{Size: gtx.Constraints.Max}
-}
 
 func rectLayout(gtx layout.Context, rect image.Rectangle, w layout.Widget) layout.Dimensions {
 	defer clip.Rect(rect).Push(gtx.Ops).Pop()
@@ -221,233 +34,53 @@ func rectLayout(gtx layout.Context, rect image.Rectangle, w layout.Widget) layou
 	return w(gtx)
 }
 
-func (t *Tool) tabsBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Rail, rect)
-	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-
-	t.mu.RLock()
-	docs := append([]*Document(nil), t.docs...)
-	active := t.active
-	t.mu.RUnlock()
-	if len(t.tabs) < len(docs) {
-		t.tabs = append(t.tabs, make([]widget.Clickable, len(docs)-len(t.tabs))...)
-		t.tabClose = append(t.tabClose, make([]widget.Clickable, len(docs)-len(t.tabClose))...)
-	}
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-
-	x := gtx.Dp(unit.Dp(10))
-	for i, d := range docs {
-		name := d.Label()
-		labelW := env.UI.Measure(gtx, name, env.Theme.Type.Small, false).X
-		if max := gtx.Dp(unit.Dp(160)); labelW > max {
-			labelW = max
-		}
-		tabW := labelW + gtx.Dp(unit.Dp(54))
-		r := image.Rect(x, gtx.Dp(unit.Dp(6)), x+tabW, rect.Max.Y-gtx.Dp(unit.Dp(4)))
-		if x+tabW > rect.Max.X-gtx.Dp(unit.Dp(48)) {
-			break
-		}
-		if i == active {
-			ui.RRect(gtx, th.Palette.PanelRaised, r, gtx.Dp(6))
-			ui.Border(gtx, th.Palette.Border, r, gtx.Dp(6), 1)
-		} else if t.tabs[i].Hovered() {
-			ui.RRect(gtx, th.Palette.Panel, r, gtx.Dp(7))
-		}
-		for t.tabs[i].Clicked(gtx) {
-			t.mu.Lock()
-			t.active = i
-			t.mu.Unlock()
-			t.selRow = 0
-			t.dirty = true
-			t.rebuild()
-			t.invalidate()
-		}
-		nameRect := image.Rect(r.Min.X+gtx.Dp(10), r.Min.Y, r.Max.X-gtx.Dp(26), r.Max.Y)
-		rectLayout(gtx, nameRect, func(gtx layout.Context) layout.Dimensions {
-			return t.tabs[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				c := th.Palette.Muted
-				if i == active {
-					c = th.Palette.Fg
-				}
-				ui.CenterRow(gtx, image.Rectangle{Max: gtx.Constraints.Min}, 0, 0, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, ui.Ellipsis(name, 30), env.Theme.Type.Small, c, false)
-				})
-				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-				semantic.LabelOp("Open " + name).Add(gtx.Ops)
-				semantic.SelectedOp(i == active).Add(gtx.Ops)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			})
-		})
-		closeH := gtx.Dp(18)
-		closeY := r.Min.Y + (r.Dy()-closeH)/2
-		cr := image.Rect(r.Max.X-gtx.Dp(24), closeY, r.Max.X-gtx.Dp(6), closeY+closeH)
-		for t.tabClose[i].Clicked(gtx) {
-			t.pendingClose = i
-		}
-		rectLayout(gtx, cr, func(gtx layout.Context) layout.Dimensions {
-			return t.tabClose[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "×", unit.Sp(13), th.Palette.Faint, false)
-				})
-				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-				semantic.LabelOp("Close " + name).Add(gtx.Ops)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			})
-		})
-		x += tabW + gtx.Dp(unit.Dp(4))
-	}
-	plus := image.Rect(x, gtx.Dp(unit.Dp(8)), x+gtx.Dp(unit.Dp(28)), rect.Max.Y-gtx.Dp(unit.Dp(6)))
-	for t.openClick.Clicked(gtx) {
-		t.newMenuOpen = true
-		t.newMenuSel = 0
-		t.newMenuAnchor = image.Pt(plus.Min.X, rect.Max.Y)
-		if t.host != nil {
-			t.host.CaptureKeyboard(true)
-		}
-	}
-	rectLayout(gtx, plus, func(gtx layout.Context) layout.Dimensions {
-		return t.openClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if t.openClick.Hovered() {
-				ui.RRect(gtx, th.Palette.PanelRaised, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(7))
-			}
-			layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, "+", unit.Sp(17), th.Palette.Muted, false)
-			})
-			semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-			semantic.LabelOp("Open file").Add(gtx.Ops)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		})
-	})
-}
-
 func (t *Tool) pathBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
-	env.UI.PromptBar(gtx, rect, "Open", "Path to a .json file…", t.openErr, "↵ open   esc cancel", &t.pathEd)
+	env.UI.PromptBarWith(gtx, rect, ui.PromptBarStyle{
+		Title: "Open", Hint: "Path to a .json file, or Browse…", Err: t.openErr, RightHint: "Enter open",
+		Browse: &t.openBrowse, Close: &t.openClose, BrowseBusy: t.openPick != nil,
+	}, &t.pathEd)
 }
 
-func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image.Rectangle) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Bg, rect)
-	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-	ui.CenterRow(gtx, rect, unit.Dp(12), unit.Dp(12), func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(unit.Dp(6))}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				label := "$"
-				col := th.Palette.Muted
-				if t.rawView {
-					if t.rawEscaped {
-						label = "raw · escaped source"
-						col = th.Palette.Warning
-					} else if t.editing {
-						label = "raw · editable"
-						col = th.Palette.Accent
-					} else {
-						label = "raw · read-only"
-					}
-				} else if segs := t.selectedPath(d); len(segs) > 0 {
-					label = Path(segs)
-				}
-				return env.UI.Label(gtx, ui.Ellipsis(label, 60), th.Type.Code, col, true)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.findClick.Clicked(gtx) {
-					t.openFind(gtx)
-				}
-				return env.UI.Button(gtx, &t.findClick, ui.ButtonStyle{Label: "Find", Compact: true})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.treeClick.Clicked(gtx) {
-					t.setRawView(gtx, false)
-				}
-				for t.rawClick.Clicked(gtx) {
-					t.setRawView(gtx, true)
-				}
-				active := 0
-				if t.rawView {
-					active = 1
-				}
-				return env.UI.Segmented(gtx, 28, 48, active,
-					ui.Segment{Label: "Tree", Click: &t.treeClick},
-					ui.Segment{Label: "Raw", Click: &t.rawClick},
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !t.rawView {
-					return layout.Dimensions{}
-				}
-				for t.editClick.Clicked(gtx) {
-					t.toggleEditing(gtx)
-				}
-				for t.escapedClick.Clicked(gtx) {
-					t.toggleEscapedView(gtx)
-				}
-				label := "Edit"
-				if t.editing {
-					label = "Read-only"
-				}
-				return env.UI.Button(gtx, &t.editClick, ui.ButtonStyle{Label: label, Compact: true})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !t.rawView || !t.escapedSrc {
-					return layout.Dimensions{}
-				}
-				label := "Escaped"
-				if t.rawEscaped {
-					label = "JSON"
-				}
-				return env.UI.Button(gtx, &t.escapedClick, ui.ButtonStyle{Label: label, Compact: true, Variant: ui.BtnGhost})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if t.editing {
-					for t.saveClick.Clicked(gtx) {
-						t.saveAction(gtx)
-					}
-					return env.UI.Button(gtx, &t.saveClick, ui.ButtonStyle{Label: "Save", Variant: ui.BtnPrimary, Compact: true})
-				}
-				for t.saveClick.Clicked(gtx) {
-					t.startSave(gtx)
-				}
-				return env.UI.Button(gtx, &t.saveClick, ui.ButtonStyle{Label: "Save", Compact: true})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if t.editing {
-					for t.doneClick.Clicked(gtx) {
-						t.exitEdit(gtx)
-					}
-					return env.UI.Button(gtx, &t.doneClick, ui.ButtonStyle{Label: "Done", Compact: true})
-				}
-				for t.copyClick.Clicked(gtx) {
-					if t.rawView {
-						t.copyRaw(gtx)
-					} else {
-						t.copySelected(gtx)
-					}
-				}
-				return env.UI.Button(gtx, &t.copyClick, ui.ButtonStyle{Label: "Copy", Compact: true})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.libraryClick.Clicked(gtx) {
-					t.openLibrary(gtx)
-				}
-				return env.UI.Button(gtx, &t.libraryClick, ui.ButtonStyle{Label: "Files", Compact: true})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !t.rightOpen {
-					for t.panelOpen.Clicked(gtx) {
-						t.rightOpen = true
-					}
-					return env.UI.Button(gtx, &t.panelOpen, ui.ButtonStyle{Label: "Panel", Variant: ui.BtnGhost, Compact: true})
-				}
-				return layout.Dimensions{}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.menuClick.Clicked(gtx) {
-					t.openMenu(gtx)
-				}
-				return env.UI.IconButton(gtx, &t.menuClick, "⋯", "More actions", 28, false)
-			}),
-		)
-	})
+// browseOpen shows the system file picker for a JSON file.
+func (t *Tool) browseOpen() {
+	if t.openPick != nil {
+		return
+	}
+	var inv func()
+	if t.host != nil {
+		inv = t.host.Invalidate
+	}
+	t.openPick = filepick.Async("Open a JSON file", filepick.JSON, inv)
+}
+
+// openBarEvents handles the Open bar's buttons and a finished file picker.
+func (t *Tool) openBarEvents(gtx layout.Context) {
+	for t.openClose.Clicked(gtx) {
+		t.closePathBar(gtx)
+	}
+	for t.openBrowse.Clicked(gtx) {
+		t.browseOpen()
+	}
+	if t.openPick == nil {
+		return
+	}
+	select {
+	case res := <-t.openPick:
+		t.openPick = nil
+		switch {
+		case res.Err == nil:
+			t.pathEd.SetText(res.Path)
+			t.tryOpen()
+		case errors.Is(res.Err, filepick.ErrCancelled):
+			if t.openBar && strings.TrimSpace(t.pathEd.Text()) == "" {
+				t.closePathBar(gtx)
+			}
+		default:
+			t.openErr = res.Err.Error() + " · type a path instead"
+			t.pathFocus = true
+		}
+	default:
+	}
 }
 
 func materialEditor(env tool.Env, ed *widget.Editor, hint string) material.EditorStyle {
@@ -461,19 +94,28 @@ func materialEditor(env tool.Env, ed *widget.Editor, hint string) material.Edito
 }
 
 func (t *Tool) tree(gtx layout.Context, env tool.Env, d *Document) {
-	t.findRender = nil
+	// Matches are marked word by word: the find-bar query while it is open,
+	// otherwise the query of the last search jump.
+	t.treeQuery = t.hlQuery
 	if t.findOpen {
-		t.findRender = t.findHighlight()
+		_, _, _, q := t.findSnapshot()
+		t.treeQuery = strings.ToLower(q)
 	}
 	if len(t.rows) == 0 {
 		return
 	}
+	t.gutter = 0
+	if t.lineNums {
+		t.gutter = env.UI.GutterWidth(gtx, len(t.rows))
+	}
 	if len(t.rowClicks) < len(t.rows) {
 		t.rowClicks = append(t.rowClicks, make([]widget.Clickable, len(t.rows)-len(t.rowClicks))...)
 	}
-	t.list.Layout(gtx, len(t.rows), func(gtx layout.Context, i int) layout.Dimensions {
+	env.UI.List(gtx, &t.list, len(t.rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return t.drawRow(gtx, env, d, i)
 	})
+	t.treeContextMenu()
+	t.applyInlinePending(gtx)
 	// Mutating rows inside List.Layout changes its count mid-pass. Apply
 	// clicks that fold or load more only after the list has finished.
 	if t.hasPendingToggle {
@@ -500,12 +142,23 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 	if selected {
 		ui.Fill(gtx, th.Palette.Selection, rect)
 		ui.Fill(gtx, th.Palette.Accent, image.Rect(0, 0, gtx.Dp(2), h))
-	} else if t.findRender != nil && t.findRender[row.Node.Start] {
-		c := th.Palette.MatchBg
-		c.A = 0x80
-		ui.Fill(gtx, c, rect)
 	}
-	for t.rowClicks[i].Clicked(gtx) {
+	for {
+		click, ok := t.rowClicks[i].Update(gtx)
+		if !ok {
+			break
+		}
+		if t.ie.active && row.Node.Start != t.ie.start {
+			// Clicking another row saves the open field first.
+			t.iePending = ieCommit
+		}
+		if click.NumClicks >= 2 && row.Kind == rowNode && !row.Node.Kind.container() {
+			t.selRow = i
+			if !t.ie.active {
+				t.beginEdit(fieldValue)
+			}
+			continue
+		}
 		if selected && row.Kind == rowNode && row.Node.Kind.container() {
 			t.pendingToggle = row.Node
 			t.hasPendingToggle = true
@@ -519,10 +172,11 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 	}
 	t.rowClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect(rect).Push(gtx.Ops).Pop()
-		indent := gtx.Dp(unit.Dp(12)) + row.Depth*gtx.Dp(unit.Dp(16))
+		t.drawTreeLineNumber(gtx, env, i, h, selected)
+		indent := t.gutter + gtx.Dp(unit.Dp(12)) + row.Depth*gtx.Dp(unit.Dp(16))
 		// Depth guides.
 		for depth := 0; depth < row.Depth; depth++ {
-			x := gtx.Dp(unit.Dp(12)) + depth*gtx.Dp(unit.Dp(16)) + gtx.Dp(unit.Dp(5))
+			x := t.gutter + gtx.Dp(unit.Dp(12)) + depth*gtx.Dp(unit.Dp(16)) + gtx.Dp(unit.Dp(5))
 			ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(x, 0, x+1, h))
 		}
 		switch row.Kind {
@@ -549,11 +203,18 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 				triangle(gtx, th.Palette.Faint, x-1, h/2, gtx.Dp(unit.Dp(7)), row.Expanded)
 			}
 			x += gtx.Dp(unit.Dp(10))
+			editing := t.ie.active && t.ie.start == n.Start
+			if editing && t.ie.field == fieldKey {
+				t.inlineField(gtx, env, x, rect.Max.X-gtx.Dp(12), h)
+				break
+			}
 			if key := t.rowKey(d, row); key != "" {
-				x = t.text(gtx, env, x, 5, key, th.Palette.Key, true, rect.Max.X)
+				x = t.textHL(gtx, env, x, 5, key, th.Palette.Key, rect.Max.X)
 				x = t.text(gtx, env, x, 5, ": ", th.Palette.Punct, true, rect.Max.X)
 			}
 			switch {
+			case editing && t.ie.field == fieldValue:
+				t.inlineField(gtx, env, x, rect.Max.X-gtx.Dp(12), h)
 			case n.Kind.container():
 				if row.Expanded {
 					glyph := "{"
@@ -577,18 +238,21 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 							if !done {
 								count += "+"
 							}
+							if len(kids) == 1 && done {
+								noun = noun[:len(noun)-1]
+							}
 							x = t.text(gtx, env, x, 5, count+" "+noun, th.Palette.Faint, false, rect.Max.X)
 						}
 					}
 				}
 			case n.Kind == String:
-				x = t.text(gtx, env, x, 5, t.stringText(d, n), th.Palette.String, true, rect.Max.X)
+				x = t.textHL(gtx, env, x, 5, t.stringText(d, n), th.Palette.String, rect.Max.X)
 			case n.Kind == Number:
-				t.text(gtx, env, x, 5, t.rawValue(d, n), th.Palette.Number, true, rect.Max.X)
+				t.textHL(gtx, env, x, 5, t.rawValue(d, n), th.Palette.Number, rect.Max.X)
 			case n.Kind == Bool:
-				t.text(gtx, env, x, 5, t.rawValue(d, n), th.Palette.Bool, true, rect.Max.X)
+				t.textHL(gtx, env, x, 5, t.rawValue(d, n), th.Palette.Bool, rect.Max.X)
 			case n.Kind == Null:
-				t.text(gtx, env, x, 5, "null", th.Palette.Null, true, rect.Max.X)
+				t.textHL(gtx, env, x, 5, "null", th.Palette.Null, rect.Max.X)
 			}
 		}
 		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
@@ -608,6 +272,43 @@ func (t *Tool) text(gtx layout.Context, env tool.Env, x, y int, s string, col co
 	gtx.Constraints = layout.Constraints{Max: image.Pt(maxX-x, gtx.Dp(unit.Dp(18)))}
 	d := env.UI.Label(gtx, s, env.Theme.Type.Code, col, mono)
 	return x + d.Size.X
+}
+
+// textHL draws mono text like text, with a match-coloured box behind every
+// case-insensitive occurrence of the current tree query.
+func (t *Tool) textHL(gtx layout.Context, env tool.Env, x, y int, s string, col color.NRGBA, maxX int) int {
+	q := t.treeQuery
+	if q != "" && x < maxX {
+		lower := asciiLower(s)
+		h := gtx.Dp(unit.Dp(18))
+		for from := 0; from < len(lower); {
+			i := strings.Index(lower[from:], q)
+			if i < 0 {
+				break
+			}
+			i += from
+			x0 := x + t.measure(gtx, env, s[:i])
+			x1 := x + t.measure(gtx, env, s[:i+len(q)])
+			if x0 >= maxX {
+				break
+			}
+			ui.RRect(gtx, env.Theme.Palette.MatchBg, image.Rect(x0-1, y-1, min(x1+1, maxX), y+h-1), gtx.Dp(2))
+			from = i + len(q)
+		}
+	}
+	return t.text(gtx, env, x, y, s, col, true, maxX)
+}
+
+// measure returns the width of mono code text without drawing it.
+func (t *Tool) measure(gtx layout.Context, env tool.Env, s string) int {
+	if s == "" {
+		return 0
+	}
+	m := op.Record(gtx.Ops)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Dp(unit.Dp(18)))}
+	d := env.UI.Label(gtx, s, env.Theme.Type.Code, color.NRGBA{}, true)
+	m.Stop()
+	return d.Size.X
 }
 
 func closeGlyph(k Kind) string {
@@ -700,213 +401,6 @@ func (t *Tool) rowLabel(d *Document, r Row) string {
 	}
 }
 
-func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Panel, image.Rectangle{Max: gtx.Constraints.Max})
-	layout.Inset{Left: unit.Dp(18), Right: unit.Dp(16), Top: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, "NODE", th.Type.Micro, th.Palette.Faint, false)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				row, ok := t.selectedRow()
-				if !ok {
-					return env.UI.Label(gtx, "Nothing selected", th.Type.Body, th.Palette.Muted, false)
-				}
-				n := row.Node
-				key := "root"
-				if row.Key != "" {
-					key = row.Key
-				} else if n.KeyStart >= 0 {
-					key = t.keyText(d, n)
-				} else if n.Depth > 0 {
-					key = fmt.Sprintf("[%d]", n.Index)
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, truncateClean(key, 34), th.Type.Large, th.Palette.Fg, true)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return t.detailField(gtx, env, "type", n.Kind.String())
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return t.detailField(gtx, env, "bytes", formatBytes(n.Size()))
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						count := "—"
-						if n.Kind.container() {
-							kids, done := d.Children(n)
-							count = fmt.Sprintf("%d", len(kids))
-							if !done {
-								count += "+"
-							}
-						}
-						return t.detailField(gtx, env, "children", count)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return t.detailField(gtx, env, "depth", fmt.Sprintf("%d", n.Depth))
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, 0, gtx.Constraints.Max.X, 1))
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, "PATH", th.Type.Micro, th.Palette.Faint, false)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.LabelMax(gtx, Path(t.selectedPath(d)), th.Type.Code, th.Palette.Muted, true, 4)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				row, ok := t.selectedRow()
-				if !ok || row.Kind != rowNode {
-					return layout.Dimensions{}
-				}
-				n := row.Node
-				if n.Kind != String {
-					return layout.Dimensions{}
-				}
-				label := "VALUE · UNESCAPED"
-				text := t.stringText(d, n)
-				if !t.unescaped {
-					label = "VALUE · ESCAPED"
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, label, th.Type.Micro, th.Palette.Faint, false)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						w := gtx.Constraints.Max.X
-						box := image.Rect(0, 0, w, gtx.Dp(unit.Dp(72)))
-						ui.RRect(gtx, th.Palette.PanelRaised, box, gtx.Dp(6))
-						ui.Border(gtx, th.Palette.BorderSoft, box, gtx.Dp(6), 1)
-						return ui.CenterRow(gtx, box, unit.Dp(10), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
-							return env.UI.LabelMax(gtx, text, th.Type.Code, th.Palette.String, true, 3)
-						})
-					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if t.copyNote == "" || time.Since(t.copyAt) > 2*time.Second {
-					return layout.Dimensions{}
-				}
-				c := th.Palette.Success
-				if t.copyErr {
-					c = th.Palette.Error
-				}
-				return env.UI.Label(gtx, t.copyNote, th.Type.Micro, c, false)
-			}),
-		)
-	})
-}
-
-func (t *Tool) detailField(gtx layout.Context, env tool.Env, label, value string) layout.Dimensions {
-	th := env.Theme
-	return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(unit.Dp(74))
-				return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Faint, false)
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, value, th.Type.Small, th.Palette.Muted, false)
-			}),
-		)
-	})
-}
-
-func (t *Tool) statusBar(gtx layout.Context, env tool.Env, d *Document, rect image.Rectangle) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Bg, rect)
-	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, rect.Min.Y+1))
-	ui.CenterRow(gtx, rect, unit.Dp(14), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
-		status := "mmap · valid"
-		if t.rawView {
-			status = "raw · read-only"
-			if t.rawEscaped {
-				status = "raw · escaped"
-			} else if t.editing {
-				status = "raw · editable"
-			}
-		}
-		if d.Err() != nil {
-			status = "invalid JSON"
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, ui.Ellipsis(Path(t.selectedPath(d)), 100), th.Type.Micro, th.Palette.Faint, true)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				t.mu.RLock()
-				n := len(t.docs)
-				t.mu.RUnlock()
-				return env.UI.Label(gtx, fmt.Sprintf("%d file(s) · %s · %s", n, formatBytes(d.Size()), status), th.Type.Micro, th.Palette.Faint, false)
-			}),
-		)
-	})
-}
-
-func (t *Tool) drawEmpty(gtx layout.Context, env tool.Env) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Bg, image.Rectangle{Max: gtx.Constraints.Max})
-	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		w := gtx.Dp(unit.Dp(480))
-		if max := gtx.Constraints.Max.X - gtx.Dp(unit.Dp(48)); w > max {
-			w = max
-		}
-		gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(unit.Dp(210))))
-		card := image.Rectangle{Max: gtx.Constraints.Min}
-		ui.RRect(gtx, th.Palette.Panel, card, gtx.Dp(th.Radius))
-		ui.Border(gtx, th.Palette.Border, card, gtx.Dp(th.Radius), 1)
-		defer clip.Rect(card).Push(gtx.Ops).Pop()
-		layout.Inset{Top: unit.Dp(24), Left: unit.Dp(26), Right: unit.Dp(26)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "Paste JSON to begin", th.Type.Title, th.Palette.Fg, false)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.LabelMax(gtx, "Paste escaped JSON or plain JSON — it is detected and unescaped for you. Saved documents live in the in-app Library, no file paths needed.", th.Type.Body, th.Palette.Muted, false, 3)
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							for t.pasteClick.Clicked(gtx) {
-								t.requestPaste(gtx)
-							}
-							return env.UI.Button(gtx, &t.pasteClick, ui.ButtonStyle{Label: "Paste JSON", Shortcut: "Ctrl+V", Variant: ui.BtnPrimary})
-						}),
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							for t.libraryClick.Clicked(gtx) {
-								t.openLibrary(gtx)
-							}
-							return env.UI.Button(gtx, &t.libraryClick, ui.ButtonStyle{Label: "Saved files", Shortcut: "L"})
-						}),
-						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							for t.homeOpen.Clicked(gtx) {
-								t.openPathBar(gtx)
-							}
-							return env.UI.Button(gtx, &t.homeOpen, ui.ButtonStyle{Label: "Open from disk", Shortcut: "Ctrl+O", Variant: ui.BtnGhost})
-						}),
-					)
-				}),
-			)
-		})
-		return layout.Dimensions{Size: card.Size()}
-	})
-}
-
 func (t *Tool) openPathBar(gtx layout.Context) {
 	t.openBar = true
 	t.pathFocus = true
@@ -916,6 +410,7 @@ func (t *Tool) openPathBar(gtx layout.Context) {
 		t.host.CaptureKeyboard(true)
 		t.host.Invalidate()
 	}
+	t.browseOpen()
 }
 
 func (t *Tool) closePathBar(gtx layout.Context) {
@@ -949,267 +444,6 @@ func (t *Tool) tryOpen() {
 	t.dirty = true
 	t.rebuild()
 	t.invalidate()
-}
-
-func (t *Tool) handleKeys(gtx layout.Context) {
-	t.receivePaste(gtx)
-	if t.newMenuOpen {
-		t.handleNewMenuKeys(gtx)
-		return
-	}
-	if t.menuOpen {
-		t.handleMenuKeys(gtx)
-		return
-	}
-	if t.renameBar {
-		if t.renameFocus {
-			t.renameFocus = false
-			gtx.Execute(key.FocusCmd{Tag: &t.renameEditor})
-		}
-		for {
-			ev, ok := t.renameEditor.Update(gtx)
-			if !ok {
-				break
-			}
-			if _, ok := ev.(widget.SubmitEvent); ok {
-				t.tryRename(gtx)
-			}
-		}
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-			if !ok {
-				break
-			}
-			if e, ok := ev.(key.Event); ok && e.State == key.Press {
-				t.closeRename(gtx)
-			}
-		}
-		return
-	}
-	if t.deleteConfirm {
-		for {
-			ev, ok := gtx.Event(
-				key.Filter{Name: key.NameReturn},
-				key.Filter{Name: key.NameEnter},
-				key.Filter{Name: key.NameEscape},
-			)
-			if !ok {
-				break
-			}
-			e, ok := ev.(key.Event)
-			if !ok || e.State != key.Press {
-				continue
-			}
-			if e.Name == key.NameEscape {
-				t.cancelDelete(gtx)
-			} else {
-				t.confirmDelete(gtx)
-			}
-		}
-		return
-	}
-	if t.libraryOpen {
-		t.libraryKeys(gtx)
-		return
-	}
-	if t.saveBar {
-		if t.saveFocus {
-			t.saveFocus = false
-			gtx.Execute(key.FocusCmd{Tag: &t.saveFolder})
-		}
-		for {
-			ev, ok := t.saveFolder.Update(gtx)
-			if !ok {
-				break
-			}
-			if _, ok := ev.(widget.SubmitEvent); ok {
-				t.trySave(gtx)
-			}
-		}
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-			if !ok {
-				break
-			}
-			if e, ok := ev.(key.Event); ok && e.State == key.Press {
-				t.closeSave(gtx)
-			}
-		}
-		return
-	}
-	if t.findOpen {
-		t.handleFindKeys(gtx)
-		return
-	}
-	if t.openBar {
-		if t.pathFocus {
-			t.pathFocus = false
-			gtx.Execute(key.FocusCmd{Tag: &t.pathEd})
-		}
-		for {
-			ev, ok := t.pathEd.Update(gtx)
-			if !ok {
-				break
-			}
-			switch ev.(type) {
-			case widget.SubmitEvent:
-				t.tryOpen()
-			}
-		}
-		for {
-			ev, ok := gtx.Event(
-				key.Filter{Name: key.NameEscape},
-				key.Filter{Name: "O", Required: key.ModShortcut},
-			)
-			if !ok {
-				break
-			}
-			e, ok := ev.(key.Event)
-			if ok && e.State == key.Press {
-				t.closePathBar(gtx)
-			}
-		}
-		return
-	}
-
-	if t.rawView {
-		t.handleRawKeys(gtx)
-		return
-	}
-
-	filters := []key.Filter{
-		{Name: key.NameUpArrow},
-		{Name: key.NameDownArrow},
-		{Name: key.NameLeftArrow},
-		{Name: key.NameRightArrow},
-		{Name: key.NameHome},
-		{Name: key.NameEnd},
-		{Name: key.NamePageUp},
-		{Name: key.NamePageDown},
-		{Name: key.NameReturn},
-		{Name: key.NameEnter},
-		{Name: key.NameSpace},
-		{Name: "E"},
-		{Name: "C"},
-		{Name: "O"},
-		{Name: "O", Required: key.ModShortcut},
-		{Name: "V", Required: key.ModShortcut},
-		{Name: "S", Required: key.ModShortcut},
-		{Name: "L"},
-		{Name: "R"},
-		{Name: "T"},
-		{Name: "W"},
-		{Name: "F", Required: key.ModShortcut},
-		{Name: "E", Required: key.ModShortcut},
-		{Name: "N", Required: key.ModShortcut},
-		{Name: "B", Required: key.ModShortcut | key.ModShift},
-		{Name: key.NameF2},
-		{Name: key.NameDeleteBackward},
-		{Name: key.NameDeleteForward},
-		{Name: "["},
-		{Name: "]"},
-	}
-	var evs []event.Filter
-	for _, f := range filters {
-		evs = append(evs, f)
-	}
-	for {
-		ev, ok := gtx.Event(evs...)
-		if !ok {
-			break
-		}
-		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
-			continue
-		}
-		if e.Modifiers.Contain(key.ModShortcut) && e.Name != "O" && e.Name != "V" && e.Name != "S" && e.Name != "F" && e.Name != "E" && e.Name != "N" && e.Name != "B" {
-			continue
-		}
-		switch e.Name {
-		case key.NameUpArrow:
-			t.moveSelection(-1)
-		case key.NameDownArrow:
-			t.moveSelection(1)
-		case key.NameHome:
-			t.selectEdge(false)
-		case key.NameEnd:
-			t.selectEdge(true)
-		case key.NamePageUp:
-			t.moveSelection(-15)
-		case key.NamePageDown:
-			t.moveSelection(15)
-		case key.NameLeftArrow:
-			t.collapseOrParent()
-		case key.NameRightArrow:
-			t.expandOrChild()
-		case key.NameReturn, key.NameEnter, key.NameSpace:
-			if row, ok := t.selectedRow(); ok {
-				if row.Kind == rowMore {
-					if row.Hidden {
-						if d := t.Active(); d != nil {
-							d.ClearFocus()
-							t.dirty = true
-							t.rebuild()
-							t.selRow = t.rowIndex(row.Node.Start)
-							t.invalidate()
-						}
-					} else {
-						t.loadMore(row.Node)
-					}
-				} else if row.Kind == rowNode && row.Node.Kind.container() {
-					t.toggle(row.Node)
-				}
-			}
-		case "E":
-			if e.Modifiers.Contain(key.ModShortcut) {
-				t.enterEdit(gtx)
-				continue
-			}
-			if t.escapedSrc {
-				t.toggleEscapedView(gtx)
-			} else {
-				t.unescaped = !t.unescaped
-				t.invalidate()
-			}
-		case "C":
-			if t.rawView {
-				t.copyRaw(gtx)
-			} else {
-				t.copySelected(gtx)
-			}
-		case "O":
-			t.openPathBar(gtx)
-		case "V":
-			t.requestPaste(gtx)
-		case "S":
-			t.startSave(gtx)
-		case "L":
-			t.openLibrary(gtx)
-		case "R":
-			t.setRawView(gtx, true)
-		case "T":
-			t.setRawView(gtx, false)
-		case "F":
-			t.openFind(gtx)
-		case "N":
-			t.newDocument(gtx)
-		case "B":
-			t.rightOpen = !t.rightOpen
-		case key.NameF2:
-			t.startRename(gtx)
-		case key.NameDeleteBackward, key.NameDeleteForward:
-			t.startDelete(gtx)
-		case "W":
-			t.mu.RLock()
-			i := t.active
-			t.mu.RUnlock()
-			t.closeDoc(i)
-		case "[":
-			t.switchTab(-1)
-		case "]":
-			t.switchTab(1)
-		}
-	}
 }
 
 func (t *Tool) moveSelection(delta int) {
@@ -1330,16 +564,18 @@ func (t *Tool) copySelected(gtx layout.Context) {
 		s = string(d.Data()[n.Start:n.End])
 	}
 	if s == "" {
+		if n.Kind.container() {
+			t.notify("Selection is over 8MB · use Copy document", ui.LevelWarning)
+		}
 		return
 	}
+	t.writeClipboard(gtx, s)
+	t.notify(fmt.Sprintf("Copied %s · %s", n.Kind.String(), formatBytes(len(s))), ui.LevelSuccess)
+}
+
+// writeClipboard puts text on the system clipboard.
+func (t *Tool) writeClipboard(gtx layout.Context, s string) {
 	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
-	t.copyNote = fmt.Sprintf("Copied %s (%s)", n.Kind.String(), formatBytes(len(s)))
-	t.copyAt = time.Now()
-	t.copyErr = false
-	if t.host != nil {
-		host := t.host
-		time.AfterFunc(2100*time.Millisecond, host.Invalidate)
-	}
 }
 
 func formatBytes(n int) string {
@@ -1374,9 +610,9 @@ func (t *Tool) copyRaw(gtx layout.Context) {
 	case t.rawEscaped && d.EscapedSource() != nil:
 		s = string(d.EscapedSource())
 	case t.editing:
-		s = t.editEditor.Text()
+		s = t.rawArea.Editor.Text()
 	default:
-		s = t.editEditor.Text()
+		s = t.rawArea.Editor.Text()
 		if s == "" {
 			s = string(d.Data())
 		}
@@ -1384,185 +620,21 @@ func (t *Tool) copyRaw(gtx layout.Context) {
 	if s == "" {
 		return
 	}
-	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
-	label := "JSON"
-	if t.rawEscaped {
-		label = "escaped source"
+	t.writeClipboard(gtx, s)
+	label := "Copied"
+	switch {
+	case t.rawEscaped:
+		label = "Copied original escaped text"
+	case len(s) > 0 && s[0] == '"':
+		label = "Copied escaped string"
 	}
-	t.copyNote = fmt.Sprintf("Copied %s (%s)", label, formatBytes(len(s)))
-	t.copyAt = time.Now()
-	t.copyErr = false
-	if t.host != nil {
-		host := t.host
-		time.AfterFunc(2100*time.Millisecond, host.Invalidate)
-	}
+	t.notify(fmt.Sprintf("%s · %s", label, formatBytes(len(s))), ui.LevelSuccess)
 }
 
 func searchShortcut() string {
-	if runtime.GOOS == "darwin" {
-		return "⌘K"
-	}
-	return "Ctrl+K"
+	return ui.Key("K")
 }
 
-func (t *Tool) handleDetailDrag(gtx layout.Context) {
-	if t.rawView {
-		return
-	}
-	split := gtx.Constraints.Max.X - gtx.Dp(unit.Dp(t.detailW))
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &t.detailTag, Kinds: pointer.Press | pointer.Drag | pointer.Release})
-		if !ok {
-			break
-		}
-		e, ok := ev.(pointer.Event)
-		if !ok {
-			continue
-		}
-		x := int(e.Position.X)
-		switch e.Kind {
-		case pointer.Press:
-			if abs(x-split) <= gtx.Dp(6) {
-				t.detailDrag = true
-				t.detailDragX = x
-				t.detailDragW = t.detailW
-			}
-		case pointer.Drag:
-			if t.detailDrag {
-				d := int(float32(t.detailDragX-x) / gtx.Metric.PxPerDp)
-				w := t.detailDragW + d
-				if w < 200 {
-					w = 200
-				}
-				if w > 460 {
-					w = 460
-				}
-				t.detailW = w
-			}
-		case pointer.Release:
-			if t.detailDrag {
-				t.detailDrag = false
-				if p, err := prefs.Load(); err == nil {
-					p.DetailWidth = t.detailW
-					_ = prefs.Save(p)
-				}
-			}
-		}
-	}
-}
-
-func (t *Tool) foldAll() {
-	d := t.Active()
-	if d == nil {
-		return
-	}
-	d.ClearFocus()
-	for start := range d.expanded {
-		if start != d.Root().Start {
-			delete(d.expanded, start)
-		}
-	}
-	t.dirty = true
-	t.rebuild()
-	t.selRow = 0
-	t.invalidate()
-}
-
-func (t *Tool) floatingBar(gtx layout.Context, env tool.Env, d *Document, body image.Rectangle) {
-	th := env.Theme
-	items := []struct {
-		c     *widget.Clickable
-		label string
-		run   func()
-	}{
-		{&t.fabCopy, "Copy", func() { t.copySelected(gtx) }},
-		{&t.fabFold, "Fold all", func() { t.foldAll() }},
-		{&t.fabFormat, "Pretty", func() { t.formatJSON(true) }},
-		{&t.fabEdit, "Edit", func() { t.enterEdit(gtx) }},
-	}
-	h := gtx.Dp(unit.Dp(36))
-	width := gtx.Dp(8)
-	for _, it := range items {
-		width += env.UI.Measure(gtx, it.label, th.Type.Small, false).X + gtx.Dp(22)
-	}
-	r := image.Rect((body.Min.X+body.Max.X-width)/2, body.Max.Y-h-gtx.Dp(14), (body.Min.X+body.Max.X+width)/2, body.Max.Y-gtx.Dp(14))
-	rectLayout(gtx, r, func(gtx layout.Context) layout.Dimensions {
-		ui.RRect(gtx, th.Palette.PanelRaised, image.Rectangle{Max: r.Size()}, gtx.Dp(9))
-		ui.Border(gtx, th.Palette.Border, image.Rectangle{Max: r.Size()}, gtx.Dp(9), 1)
-		ui.CenterRow(gtx, image.Rectangle{Max: r.Size()}, unit.Dp(4), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, func() []layout.FlexChild {
-				out := make([]layout.FlexChild, 0, len(items))
-				for i := range items {
-					it := items[i]
-					out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						for it.c.Clicked(gtx) {
-							it.run()
-						}
-						return env.UI.Button(gtx, it.c, ui.ButtonStyle{Label: it.label, Variant: ui.BtnGhost, Compact: true})
-					}))
-				}
-				return out
-			}()...)
-		})
-		return layout.Dimensions{Size: r.Size()}
-	})
-}
-
-func (t *Tool) rawFloatingBar(gtx layout.Context, env tool.Env, d *Document, body image.Rectangle) {
-	th := env.Theme
-	type item struct {
-		c     *widget.Clickable
-		label string
-		run   func()
-	}
-	items := []item{
-		{&t.fabEdit, "Read-only", func() { t.toggleEditing(gtx) }},
-	}
-	if t.editing {
-		items[0].label = "Read-only"
-	} else {
-		items[0].label = "Edit"
-	}
-	if t.escapedSrc {
-		label := "Show escaped"
-		if t.rawEscaped {
-			label = "Show JSON"
-		}
-		items = append(items, item{&t.fabEscaped, label, func() { t.toggleEscapedView(gtx) }})
-	}
-	items = append(items,
-		item{&t.fabFormat, "Pretty", func() { t.formatJSON(true) }},
-		item{&t.fabCopy, "Copy", func() { t.copyRaw(gtx) }},
-	)
-	h := gtx.Dp(unit.Dp(36))
-	width := gtx.Dp(8)
-	for _, it := range items {
-		width += env.UI.Measure(gtx, it.label, th.Type.Small, false).X + gtx.Dp(22)
-	}
-	r := image.Rect((body.Min.X+body.Max.X-width)/2, body.Max.Y-h-gtx.Dp(14), (body.Min.X+body.Max.X+width)/2, body.Max.Y-gtx.Dp(14))
-	rectLayout(gtx, r, func(gtx layout.Context) layout.Dimensions {
-		ui.RRect(gtx, th.Palette.PanelRaised, image.Rectangle{Max: r.Size()}, gtx.Dp(9))
-		ui.Border(gtx, th.Palette.Border, image.Rectangle{Max: r.Size()}, gtx.Dp(9), 1)
-		ui.CenterRow(gtx, image.Rectangle{Max: r.Size()}, unit.Dp(4), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, func() []layout.FlexChild {
-				out := make([]layout.FlexChild, 0, len(items))
-				for i := range items {
-					it := items[i]
-					out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						for it.c.Clicked(gtx) {
-							it.run()
-						}
-						return env.UI.Button(gtx, it.c, ui.ButtonStyle{Label: it.label, Variant: ui.BtnGhost, Compact: true})
-					}))
-				}
-				return out
-			}()...)
-		})
-		return layout.Dimensions{Size: r.Size()}
-	})
-}
-
-// setDefaultView persists which view new documents start in.
 func (t *Tool) setDefaultView(raw bool) {
 	t.defaultRaw = raw
 	if p, err := prefs.Load(); err == nil {

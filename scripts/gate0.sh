@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mkdir -p bin
-go test -tags stubtools ./... -count=1
-go build -tags stubtools -o bin/tools .
+go test ./... -count=1
+go build -o bin/tools .
 
 if [[ "$(uname -s)" != "Linux" ]] || ! command -v Xvfb >/dev/null; then
   echo "gate0: build and tests pass; live RSS measurement needs Linux + Xvfb"

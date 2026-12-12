@@ -248,3 +248,28 @@ func TestGate3FiveFiles(t *testing.T) {
 		t.Fatalf("docs = %d", tl.DocCount())
 	}
 }
+
+// TestGate4ExpandAll: Expand all on the 2GB file stays interactive (its
+// budget stops it) and Collapse all is instant.
+func TestGate4ExpandAll(t *testing.T) {
+	gateEnabled(t)
+	path := ensureBig(t)
+	d, err := openDocument(1, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl := New()
+	tl.host = &fakeHost{}
+	tl.addDocument(d)
+	defer tl.closeAll()
+	s := time.Now()
+	n, all := tl.expandAll()
+	exp := time.Since(s)
+	s = time.Now()
+	tl.collapseAll()
+	col := time.Since(s)
+	t.Logf("G4 expandAll=%s (%d containers, complete=%v, rows=%d) collapseAll=%s heap=%.1fMB", exp, n, all, len(tl.rows), col, heapMB())
+	if exp > 500*time.Millisecond {
+		t.Errorf("expandAll took %s", exp)
+	}
+}

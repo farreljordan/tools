@@ -34,7 +34,7 @@ type searchState struct {
 
 	editor     widget.Editor
 	fieldClick widget.Clickable
-	list       layout.List
+	list       widget.List
 	rows       []widget.Clickable
 	needFocus  bool
 
@@ -325,8 +325,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 	}
 	func() {
 		defer clip.Rect(field).Push(gtx.Ops).Pop()
-		layout.Inset{Left: unit.Dp(16), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = field.Dy()
+		ui.CenterRow(gtx, field, unit.Dp(16), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return a.ui.SearchIcon(gtx, a.th.Palette.Accent, 19)
@@ -342,7 +341,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 					return ed.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return shortcut(gtx, a.ui, a.th, "esc")
+					return shortcut(gtx, a.ui, a.th, "Esc")
 				}),
 			)
 		})
@@ -372,7 +371,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		if len(s.rows) < len(results) {
 			s.rows = append(s.rows, make([]widget.Clickable, len(results)-len(s.rows))...)
 		}
-		s.list.Layout(gtx, len(results), func(gtx layout.Context, i int) layout.Dimensions {
+		a.ui.List(gtx, &s.list, len(results), func(gtx layout.Context, i int) layout.Dimensions {
 			return s.row(gtx, a, i, i == sel)
 		})
 	}()
@@ -383,8 +382,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		defer clip.Rect(footer).Push(gtx.Ops).Pop()
 		off := op.Offset(footer.Min).Push(gtx.Ops)
 		defer off.Pop()
-		layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = footer.Dy()
+		ui.CenterRow(gtx, image.Rectangle{Max: footer.Size()}, unit.Dp(14), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
 			status := ""
 			if query != "" {
 				if len(results) == 0 && !done {
@@ -400,7 +398,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, "↑↓ move   ↵ open   esc close", a.th.Type.Micro, a.th.Palette.Faint, false)
+					return a.ui.Label(gtx, "↑↓ move   Enter open   Esc close", a.th.Type.Micro, a.th.Palette.Faint, false)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: gtx.Constraints.Min}
@@ -480,9 +478,10 @@ func (s *searchState) row(gtx layout.Context, a *App, i int, selected bool) layo
 		})
 		// Tool badge, right aligned.
 		func() {
-			defer clip.Rect(image.Rect(gtx.Dp(unit.Dp(12)), 0, rect.Max.X-gtx.Dp(unit.Dp(10)), rowH)).Push(gtx.Ops).Pop()
-			layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.ui.Label(gtx, r.Tool, a.th.Type.Micro, a.th.Palette.Faint, false)
+			ui.Region(gtx, image.Rect(0, 0, rect.Max.X-gtx.Dp(unit.Dp(14)), rowH), func(gtx layout.Context) layout.Dimensions {
+				return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
+					return a.ui.Label(gtx, r.Tool, a.th.Type.Micro, a.th.Palette.Faint, false)
+				})
 			})
 		}()
 		semantic.ClassOp(semantic.Button).Add(gtx.Ops)

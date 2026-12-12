@@ -5,7 +5,9 @@ package ui
 import (
 	"image"
 	"image/color"
+	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/font/gofont"
 	"gioui.org/layout"
@@ -14,6 +16,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	"github.com/farreljordan/tools/internal/theme"
@@ -23,6 +26,7 @@ import (
 type Renderer struct {
 	Material *material.Theme
 	Theme    *theme.Theme
+	hoverAt  map[*widget.Clickable]time.Time // tooltip hover start per button
 }
 
 // New creates the renderer. Text is laid out with the bundled Go fonts so the
@@ -106,16 +110,72 @@ func RRect(gtx layout.Context, col color.NRGBA, rect image.Rectangle, radius int
 	}.Op(gtx.Ops))
 }
 
-// Border draws a one-pixel rounded border.
+// Border draws a rounded border fully inside rect. The stroke is centred on a
+// path inset by half its width, so 1px borders land on whole pixels and are
+// never half-clipped by a parent clip (the source of "off by one" highlights).
 func Border(gtx layout.Context, col color.NRGBA, rect image.Rectangle, radius, width int) {
 	if width < 1 {
 		width = 1
 	}
-	outline := clip.RRect{
-		Rect: rect,
-		NE:   radius, NW: radius, SE: radius, SW: radius,
-	}.Path(gtx.Ops)
-	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: outline, Width: float32(width)}.Op())
+	if rect.Dx() <= width || rect.Dy() <= width {
+		return
+	}
+	h := float32(width) / 2
+	r := frect{
+		x0: float32(rect.Min.X) + h, y0: float32(rect.Min.Y) + h,
+		x1: float32(rect.Max.X) - h, y1: float32(rect.Max.Y) - h,
+	}
+	rad := float32(radius) - h
+	if rad < 0 {
+		rad = 0
+	}
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: rrectPath(gtx.Ops, r, rad), Width: float32(width)}.Op())
+}
+
+// Box fills a rounded rectangle and, when border has alpha, outlines it.
+func Box(gtx layout.Context, rect image.Rectangle, radius int, fill, border color.NRGBA) {
+	if fill.A > 0 {
+		RRect(gtx, fill, rect, radius)
+	}
+	if border.A > 0 {
+		Border(gtx, border, rect, radius, 1)
+	}
+}
+
+// rrectPath builds a rounded rectangle path with float coordinates.
+type frect struct{ x0, y0, x1, y1 float32 }
+
+func rrectPath(ops *op.Ops, r frect, rad float32) clip.PathSpec {
+	w, h := r.x1-r.x0, r.y1-r.y0
+	if rad > w/2 {
+		rad = w / 2
+	}
+	if rad > h/2 {
+		rad = h / 2
+	}
+	const k = 0.5523 // cubic approximation of a quarter circle
+	c := rad * k
+	var p clip.Path
+	p.Begin(ops)
+	x0, y0, x1, y1 := r.x0, r.y0, r.x1, r.y1
+	p.MoveTo(f32.Pt(x0+rad, y0))
+	p.LineTo(f32.Pt(x1-rad, y0))
+	p.CubeTo(f32.Pt(x1-rad+c, y0), f32.Pt(x1, y0+rad-c), f32.Pt(x1, y0+rad))
+	p.LineTo(f32.Pt(x1, y1-rad))
+	p.CubeTo(f32.Pt(x1, y1-rad+c), f32.Pt(x1-rad+c, y1), f32.Pt(x1-rad, y1))
+	p.LineTo(f32.Pt(x0+rad, y1))
+	p.CubeTo(f32.Pt(x0+rad-c, y1), f32.Pt(x0, y1-rad+c), f32.Pt(x0, y1-rad))
+	p.LineTo(f32.Pt(x0, y0+rad))
+	p.CubeTo(f32.Pt(x0, y0+rad-c), f32.Pt(x0+rad-c, y0), f32.Pt(x0+rad, y0))
+	p.Close()
+	return p.End()
+}
+
+// Mix blends a toward b by t (0..1). Used for hover/pressed tints so every
+// state is derived from the palette instead of new literals.
+func Mix(a, b color.NRGBA, t float32) color.NRGBA {
+	l := func(x, y uint8) uint8 { return uint8(float32(x) + (float32(y)-float32(x))*t + 0.5) }
+	return color.NRGBA{R: l(a.R, b.R), G: l(a.G, b.G), B: l(a.B, b.B), A: l(a.A, b.A)}
 }
 
 // FocusRing is the single visible focus treatment used everywhere.

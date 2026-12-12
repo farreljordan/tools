@@ -11,13 +11,9 @@ import (
 
 // All returns the rail order. Files are optional JSON documents to open at
 // startup.
-//
-// The five Stage-1 contract stubs are not part of the default product. Build
-// with -tags stubtools to register them for the G0 gate.
 func All(files ...string) []tool.Tool {
-	tools := []tool.Tool{
+	return []tool.Tool{
 		json.New(files...),
 		base64.New(),
 	}
-	return append(tools, extra()...)
 }

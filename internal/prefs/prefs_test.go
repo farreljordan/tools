@@ -8,7 +8,7 @@ import (
 
 func TestRoundTripAndCorruptFile(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("TOOLS_CONFIG_DIR", dir)
 	if err := Save(Settings{Theme: "light", LastSaveFolder: "Root"}); err != nil {
 		t.Fatal(err)
 	}
@@ -17,7 +17,7 @@ func TestRoundTripAndCorruptFile(t *testing.T) {
 		t.Fatalf("load = %+v, %v", s, err)
 	}
 	// A corrupt file must be reported, not silently treated as defaults.
-	p := filepath.Join(dir, "tools", "settings.json")
+	p := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(p, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}

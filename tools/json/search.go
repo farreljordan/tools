@@ -19,6 +19,46 @@ type PathSeg struct {
 	Key     string
 	Index   int
 	IsIndex bool
+	// TextLen marks a plain-text hit in a document that is not valid JSON:
+	// the only segment, Start is the byte offset and TextLen the match length.
+	TextLen int
+	// MatchOff/MatchLen are the bytes that matched (set on the last segment
+	// of a tree hit) and Query the lower-case query, so a jump can select or
+	// highlight just the matched word instead of the whole value.
+	MatchOff int
+	MatchLen int
+	Query    string
+}
+
+// matchSpan finds q inside raw (a key or value starting at byte base). For
+// strings it looks inside the quotes; when the match only exists after
+// decoding escapes it falls back to the whole token.
+func matchSpan(raw, q []byte, base int, kind Kind) (int, int) {
+	lo, hi := 0, len(raw)
+	if kind == String && len(raw) >= 2 {
+		lo, hi = 1, len(raw)-1
+	}
+	if i := indexFold(raw[lo:hi], q); i >= 0 {
+		return base + lo + i, len(q)
+	}
+	return base + lo, hi - lo
+}
+
+// markMatch records the match on the last segment of a path.
+func markMatch(segs []PathSeg, off, n int, q string) {
+	if len(segs) == 0 {
+		return
+	}
+	last := &segs[len(segs)-1]
+	last.MatchOff, last.MatchLen, last.Query = off, n, q
+}
+
+// textHit reports whether segs is a plain-text hit (see PathSeg.TextLen).
+func textHit(segs []PathSeg) (off, n int, ok bool) {
+	if len(segs) == 1 && segs[0].TextLen > 0 {
+		return segs[0].Start, segs[0].TextLen, true
+	}
+	return 0, 0, false
 }
 
 // Path renders a JSONPath-like location for the UI.
@@ -177,9 +217,14 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 	data := d.data
 	root := d.root
 	qb := []byte(q)
+	if d.Err() != nil {
+		return searchText(ctx, data, qb, yield, mkHit)
+	}
 	if !root.Kind.container() {
 		if matchValue(data[root.Start:root.End], root.Kind, qb, scratch) {
 			segs := []PathSeg{{Start: root.Start, Kind: root.Kind}}
+			off, n := matchSpan(data[root.Start:root.End], qb, root.Start, root.Kind)
+			markMatch(segs, off, n, q)
 			return yield(fakeRootHit(d, mkHit, root, segs))
 		}
 		return true
@@ -243,12 +288,16 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 		}
 		path := makePath(data, stack, kind, valStart, keyStart, keyEnd, top.count)
 		if keyHit {
+			off, n := matchSpan(data[keyStart:keyEnd], qb, keyStart, String)
+			markMatch(path, off, n, q)
 			key := decodeStringString(data[keyStart:keyEnd])
 			title := "key: " + key
 			if !yield(mkHit(valStart, path, title)) {
 				return false
 			}
 		} else if !kind.container() && matchValue(data[valStart:end], kind, qb, scratch) {
+			off, n := matchSpan(data[valStart:end], qb, valStart, kind)
+			markMatch(path, off, n, q)
 			title := preview(data[valStart:end], kind)
 			if !yield(mkHit(valStart, path, title)) {
 				return false
@@ -282,13 +331,22 @@ func fakeRootHit(d *Document, mkHit func(int, []PathSeg, string) tool.Hit, n Nod
 func (t *Tool) libraryHit(path string, start int, segs []PathSeg, title string) tool.Hit {
 	segsCopy := append([]PathSeg(nil), segs...)
 	name := filepath.Base(path)
+	where := Path(segs)
+	off, n, isText := textHit(segs)
+	if isText {
+		where = "text match"
+	}
 	return tool.Hit{
 		Title:  truncateClean(title, 120),
-		Detail: name + " · " + Path(segs),
+		Detail: name + " · " + where,
 		Target: start,
 		Action: func(h tool.Host) {
 			h.SelectTool("json")
 			if id := t.openPathForJump(path); id != 0 {
+				if isText {
+					t.jumpText(id, off, n)
+					return
+				}
 				t.jump(id, segsCopy, start)
 			}
 		},
@@ -315,7 +373,7 @@ func (t *Tool) openPathForJump(path string) uint64 {
 	}
 	d.libraryPath = path
 	d.libraryGroup = groupOf(path)
-	d.label = filepath.Base(path)
+	d.label = strings.TrimSuffix(filepath.Base(path), ".json")
 	t.addDocument(d)
 	return id
 }
@@ -324,12 +382,20 @@ func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hi
 	path := Path(segs)
 	docID := d.ID
 	segsCopy := append([]PathSeg(nil), segs...)
+	off, n, isText := textHit(segs)
+	if isText {
+		path = "text match"
+	}
 	return tool.Hit{
 		Title:  truncateClean(title, 120),
 		Detail: d.Name + " · " + path,
 		Target: start,
 		Action: func(h tool.Host) {
 			h.SelectTool("json")
+			if isText {
+				t.jumpText(docID, off, n)
+				return
+			}
 			t.jump(docID, segsCopy, start)
 		},
 	}
@@ -391,9 +457,14 @@ func matchValue(raw []byte, kind Kind, q []byte, scratch *[]byte) bool {
 }
 
 func containsFold(hay []byte, lowerQ []byte) bool {
+	return indexFold(hay, lowerQ) >= 0
+}
+
+// indexFold is a case-insensitive (ASCII) bytes.Index; lowerQ must be lower case.
+func indexFold(hay []byte, lowerQ []byte) int {
 	n := len(lowerQ)
 	if n == 0 || n > len(hay) {
-		return false
+		return -1
 	}
 	first := lowerQ[0]
 	upper := first
@@ -412,7 +483,7 @@ func containsFold(hay []byte, lowerQ []byte) bool {
 			i = i2
 		}
 		if i < 0 {
-			return false
+			return -1
 		}
 		if i+n <= len(rest) {
 			ok := true
@@ -423,12 +494,66 @@ func containsFold(hay []byte, lowerQ []byte) bool {
 				}
 			}
 			if ok {
-				return true
+				return len(hay) - len(rest) + i
 			}
 		}
 		rest = rest[i+1:]
 	}
-	return false
+	return -1
+}
+
+// searchText is the fallback for documents that are not valid JSON yet: a
+// plain case-insensitive scan, so search keeps working while a file is being
+// fixed. Each hit is titled with its line and opens Raw at the match instead
+// of a tree node.
+func searchText(ctx context.Context, data, q []byte, yield tool.Yield, mkHit func(int, []PathSeg, string) tool.Hit) bool {
+	const maxHits = 200
+	line, lineStart, counted := 1, 0, 0
+	for off, hits := 0, 0; off < len(data) && hits < maxHits; hits++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		// Scan in windows so a cancelled search stops quickly on big files.
+		const window = 4 << 20
+		at := -1
+		for at < 0 && off < len(data) {
+			if ctx.Err() != nil {
+				return false
+			}
+			end := min(off+window+len(q), len(data))
+			if i := indexFold(data[off:end], q); i >= 0 {
+				at = off + i
+			} else {
+				off += window
+			}
+		}
+		if at < 0 {
+			return true
+		}
+		for ; counted < at; counted++ {
+			if data[counted] == '\n' {
+				line++
+				lineStart = counted + 1
+			}
+		}
+		end := bytes.IndexByte(data[at:], '\n')
+		if end < 0 {
+			end = len(data)
+		} else {
+			end += at
+		}
+		from := lineStart
+		if at-from > 40 {
+			from = at - 40
+		}
+		snippet := strings.TrimSpace(string(data[from:min(end, at+80)]))
+		segs := []PathSeg{{Start: at, TextLen: len(q)}}
+		if !yield(mkHit(at, segs, fmt.Sprintf("line %d · %s", line, snippet))) {
+			return false
+		}
+		off = at + len(q)
+	}
+	return true
 }
 
 func lowerByte(c byte) byte {
@@ -458,11 +583,11 @@ func truncateClean(s string, n int) string {
 		}
 		switch {
 		case r == '\n':
-			b.WriteString("↵")
+			b.WriteString(`\n`)
 		case r == '\r':
-			b.WriteString("⏎")
+			b.WriteString(`\r`)
 		case r == '\t':
-			b.WriteString("⇥")
+			b.WriteString(`\t`)
 		case r < 0x20:
 			b.WriteRune(' ')
 		default:

@@ -41,6 +41,20 @@ type Document struct {
 	rootValid     bool
 	focus         map[int]Node
 	focusKey      map[int]string
+
+	// modified is true after an in-app transform or edit that has not been
+	// saved yet. history keeps earlier versions (bounded) for Undo.
+	modified bool
+	history  [][]byte
+	// escapedView shows the document as one escaped JSON string in Raw and
+	// Copy, while the bytes stay JSON so Tree, Pretty, Minify and search keep
+	// working. escapeAt is len(history) when it was turned on, so Undo can
+	// turn it off again at the right step.
+	escapedView bool
+	escapeAt    int
+	// diskPath is the user's own file when the document was opened from disk;
+	// Save writes back there instead of asking for a Library folder.
+	diskPath string
 }
 
 type childrenCache struct {
@@ -235,6 +249,14 @@ func (d *Document) SetExpanded(start int, on bool) {
 	} else {
 		delete(d.expanded, start)
 	}
+}
+
+// CollapseAll folds every container except the root.
+func (d *Document) CollapseAll() {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	clear(d.expanded)
+	d.expanded[d.root.Start] = true
 }
 
 // EnsureChildren indexes immediate children until at least want are cached or
