@@ -31,21 +31,40 @@ type menuAction struct {
 
 func (t *Tool) menuItems() []menuAction {
 	items := []menuAction{
-		{label: "New JSON", hint: "Ctrl+N", run: func(gtx layout.Context) { t.newDocument(gtx) }},
 		{label: "Find in file", hint: "Ctrl+F", run: func(gtx layout.Context) { t.openFind(gtx) }},
-		{label: "Rename…", hint: "F2", run: func(gtx layout.Context) { t.startRename(gtx) }},
-		{label: "Delete…", hint: "Del", run: func(gtx layout.Context) { t.startDelete(gtx) }},
-		{label: "Copy all", hint: "Ctrl+Shift+C", run: func(gtx layout.Context) { t.copyAll(gtx) }},
-		{label: "Validate", hint: "", run: func(gtx layout.Context) { t.validateNow() }},
-		{label: "Format (pretty)", hint: "", run: func(gtx layout.Context) { t.formatJSON(true) }},
-		{label: "Minify", hint: "", run: func(gtx layout.Context) { t.formatJSON(false) }},
-		{label: t.escapeLabel(), hint: "E", run: func(gtx layout.Context) { t.toggleEscaped() }},
-		{label: "Library", hint: "L", run: func(gtx layout.Context) { t.openLibrary(gtx) }},
+		{label: "Search all files", hint: "Ctrl+K", run: func(gtx layout.Context) { t.openGlobalSearch(gtx) }},
+		{label: "Tree view", hint: "", run: func(gtx layout.Context) { t.setRawView(gtx, false) }},
+		{label: "Raw view", hint: "", run: func(gtx layout.Context) { t.setRawView(gtx, true) }},
+		{label: t.editMenuLabel(), hint: "", run: func(gtx layout.Context) { t.toggleEditing(gtx) }},
 	}
+	if t.escapedSrc {
+		items = append(items, menuAction{label: t.escapeLabel(), hint: "E", run: func(gtx layout.Context) { t.toggleEscapedView(gtx) }})
+	}
+	items = append(items,
+		menuAction{label: "Format (pretty)", hint: "", run: func(gtx layout.Context) { t.formatJSON(true) }},
+		menuAction{label: "Minify", hint: "", run: func(gtx layout.Context) { t.formatJSON(false) }},
+		menuAction{label: "Copy all", hint: "Ctrl+Shift+C", run: func(gtx layout.Context) { t.copyAll(gtx) }},
+		menuAction{label: "Copy as escaped string", hint: "", run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
+		menuAction{label: "Unescape to new tab", hint: "", run: func(gtx layout.Context) { t.unescapeToNew(gtx) }},
+		menuAction{label: "Library", hint: "L", run: func(gtx layout.Context) { t.openLibrary(gtx) }},
+	)
 	if t.editing {
 		items = append(items, menuAction{label: "Discard changes", hint: "", run: func(gtx layout.Context) { t.discardEdit(gtx) }})
 	}
 	return items
+}
+
+func (t *Tool) editMenuLabel() string {
+	if t.rawView && t.editing {
+		return "Switch to read-only"
+	}
+	return "Enable editing"
+}
+
+func (t *Tool) openGlobalSearch(gtx layout.Context) {
+	if t.host != nil {
+		t.host.OpenSearch()
+	}
 }
 
 func (t *Tool) openMenu(gtx layout.Context) {
@@ -357,9 +376,9 @@ func (t *Tool) deleteBarView(gtx layout.Context, env tool.Env, rect image.Rectan
 }
 
 func (t *Tool) escapeLabel() string {
-	if d := t.Active(); d != nil && d.EscapedSource() != nil {
-		if t.rawView {
-			return "Show JSON tree"
+	if t.escapedSrc {
+		if t.rawEscaped {
+			return "Show unescaped JSON"
 		}
 		return "Show escaped source"
 	}
@@ -370,36 +389,118 @@ func (t *Tool) escapeLabel() string {
 }
 
 func (t *Tool) toggleEscaped() {
-	if d := t.Active(); d != nil && d.EscapedSource() != nil {
-		t.rawView = !t.rawView
-		if t.rawView {
-			t.rawEditor.SetText(string(d.EscapedSource()))
-		}
-	} else {
-		t.unescaped = !t.unescaped
+	if t.escapedSrc {
+		t.toggleEscapedView(layout.Context{})
+		return
 	}
+	t.unescaped = !t.unescaped
 	t.invalidate()
 }
 
 func (t *Tool) currentText() string {
-	if t.editing {
-		return t.editEditor.Text()
+	if d := t.Active(); d != nil {
+		if t.rawView && t.rawEscaped && d.EscapedSource() != nil {
+			return string(d.EscapedSource())
+		}
+		if t.rawView && (t.editing || t.rawDocID == d.ID) {
+			return t.editEditor.Text()
+		}
+		return string(d.Data())
 	}
+	return ""
+}
+
+// payloadText returns the JSON payload, never the escaped wrapper.
+func (t *Tool) payloadText() string {
 	if d := t.Active(); d != nil {
 		return string(d.Data())
 	}
 	return ""
 }
 
+// setText switches to Raw, makes it editable, and replaces the buffer. It is
+// used by Beautify and Minify so both work from the Tree or Raw view.
 func (t *Tool) setText(text string) {
-	if !t.editing {
-		t.enterEdit(layout.Context{})
+	d := t.Active()
+	if d == nil {
+		return
 	}
+	if !t.rawView {
+		t.rawView = true
+	}
+	if t.rawEscaped {
+		t.rawEscaped = false
+	}
+	if t.rawDocID != d.ID {
+		t.loadRawBuffer(d)
+	}
+	t.editing = true
+	t.editEditor.ReadOnly = false
 	t.editEditor.SetText(text)
 	t.editDirty = text != t.editOriginal
 	t.editErr = validate([]byte(text))
 	t.pushSnapshot()
+	if t.host != nil {
+		t.host.CaptureKeyboard(true)
+	}
 	t.invalidate()
+}
+
+// escapeCopy copies the JSON payload encoded as one escaped JSON string, ready
+// to paste into a log or another JSON document.
+func (t *Tool) escapeCopy(gtx layout.Context) {
+	src := t.payloadText()
+	if src == "" {
+		return
+	}
+	if len(src) > 16<<20 {
+		t.setNotice("Copy as escaped string is limited to 16MB", true)
+		return
+	}
+	out, err := json.Marshal(src)
+	if err != nil {
+		t.setNotice("Escape failed: "+err.Error(), true)
+		return
+	}
+	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(bytes.NewReader(out))})
+	t.setNotice(fmt.Sprintf("Copied escaped string (%s)", formatBytes(len(out))), false)
+	if t.host != nil {
+		host := t.host
+		time.AfterFunc(2100*time.Millisecond, host.Invalidate)
+	}
+}
+
+// unescapeToNew detects the escaped form in the current text (or the original
+// escaped source) and opens the unescaped JSON in a new tab.
+func (t *Tool) unescapeToNew(gtx layout.Context) {
+	src := t.currentText()
+	if d := t.Active(); d != nil && d.EscapedSource() != nil && d.tempPath != "" && !t.editDirty {
+		src = string(d.EscapedSource())
+	}
+	if src == "" {
+		return
+	}
+	if len(src) > pasteLimit {
+		t.setNotice("Unescape is limited to 128MB", true)
+		return
+	}
+	payload, _, wasEscaped := normalizePaste([]byte(src))
+	if !wasEscaped {
+		t.setNotice("Nothing to unescape: this is already plain JSON.", true)
+		return
+	}
+	t.mu.Lock()
+	id := t.nextID
+	t.nextID++
+	t.mu.Unlock()
+	d, err := openPasted(id, []byte(src))
+	if err != nil {
+		t.setNotice("Unescape failed: "+err.Error(), true)
+		return
+	}
+	d.label = "Unescaped"
+	t.addDocument(d)
+	t.setNotice(fmt.Sprintf("Unescaped %s into a new tab", formatBytes(len(payload))), false)
 }
 
 func (t *Tool) formatJSON(pretty bool) {

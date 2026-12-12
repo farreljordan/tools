@@ -211,3 +211,50 @@ func TestValidateLineCol(t *testing.T) {
 		t.Fatalf("line=%d col=%d", line, col)
 	}
 }
+
+// Regression: a partial match near the end of the buffer used to index past
+// the end and panic inside the search goroutine, which looked like "search
+// silently stopped working".
+func TestContainsFoldShortTailNoPanic(t *testing.T) {
+	if containsFold([]byte("xxf"), []byte("foo")) {
+		t.Fatal("unexpected match")
+	}
+	if containsFold([]byte("aNEEDLEz"), []byte("needle")) == false {
+		t.Fatal("case-insensitive match should succeed")
+	}
+}
+
+func TestSearchFindsLibraryFiles(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("HOME", cfg)
+	dir, err := libraryDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "saved.json")
+	if err := os.WriteFile(path, []byte(`{"saved_key":"library-needle"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tl := New()
+	defer tl.closeAll()
+	var hits []tool.Hit
+	tl.searchDocs(context.Background(), "library-needle", func(hit tool.Hit) bool {
+		hits = append(hits, hit)
+		return true
+	})
+	if len(hits) != 1 {
+		t.Fatalf("hits = %d, want 1: %+v", len(hits), hits)
+	}
+	if hits[0].Detail != "saved.json · $.saved_key" {
+		t.Fatalf("detail = %q", hits[0].Detail)
+	}
+	fh := &fakeHost{}
+	hits[0].Action(fh)
+	if fh.selected != "json" || tl.Active() == nil || tl.Active().Path != path {
+		t.Fatalf("action did not open saved file: selected=%q active=%v", fh.selected, tl.Active())
+	}
+	if _, ok := tl.selectedRow(); !ok {
+		t.Fatal("jump did not select the matched row")
+	}
+}

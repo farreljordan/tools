@@ -229,13 +229,16 @@ func (t *Tool) saveActive(group string) error {
 	}
 	group = sanitizeName(group)
 	if group == "" {
-		group = "Inbox"
+		group = "Root"
 	}
 	dir, err := libraryDir()
 	if err != nil {
 		return err
 	}
-	groupDir := filepath.Join(dir, group)
+	groupDir := dir
+	if group != "Root" {
+		groupDir = filepath.Join(dir, group)
+	}
 	if err := os.MkdirAll(groupDir, 0o755); err != nil {
 		return err
 	}
@@ -272,6 +275,8 @@ func (t *Tool) saveActive(group string) error {
 	}
 	d.libraryPath = final
 	d.libraryGroup = group
+	d.Path = final
+	d.tempPath = ""
 	d.label = group + " · " + time.Now().Format("15:04")
 	if p, err := prefs.Load(); err == nil {
 		p.LastSaveFolder = group

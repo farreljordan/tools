@@ -3,6 +3,7 @@ package json
 import (
 	"context"
 	"fmt"
+	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -69,10 +70,13 @@ type Tool struct {
 	findClick     widget.Clickable
 	editClick     widget.Clickable
 	treeClick     widget.Clickable
+	rawClick      widget.Clickable
+	escapedClick  widget.Clickable
 	fabCopy       widget.Clickable
 	fabFold       widget.Clickable
 	fabFormat     widget.Clickable
 	fabEdit       widget.Clickable
+	fabEscaped    widget.Clickable
 	undoClick     widget.Clickable
 	redoClick     widget.Clickable
 	doneClick     widget.Clickable
@@ -83,6 +87,12 @@ type Tool struct {
 	menuSel    int
 	menuClicks []widget.Clickable
 	menuScrim  widget.Clickable
+
+	newMenuOpen   bool
+	newMenuSel    int
+	newMenuClicks []widget.Clickable
+	newMenuScrim  widget.Clickable
+	newMenuAnchor image.Point
 
 	renameBar    bool
 	renameEditor widget.Editor
@@ -118,8 +128,12 @@ type Tool struct {
 	libDeleteClick widget.Clickable
 	copyErr        bool
 
-	rawView   bool
-	rawEditor widget.Editor
+	rawView         bool
+	rawEscaped      bool
+	escapedSrc      bool
+	rawDocID        uint64
+	defaultRaw      bool
+	defaultEditable bool
 
 	editing    bool
 	editEditor widget.Editor
@@ -129,6 +143,11 @@ type Tool struct {
 	redoStack  []string
 	lastSnap   string
 	lastSnapAt time.Time
+
+	pendingToggle    Node
+	hasPendingToggle bool
+	pendingMore      Node
+	hasPendingMore   bool
 
 	findOpen   bool
 	findEditor widget.Editor
@@ -153,13 +172,17 @@ type Tool struct {
 	copyNote  string
 	copyAt    time.Time
 
-	rightOpen   bool
-	rightTab    int
-	rightTabs   [3]widget.Clickable
-	rightList   layout.List
-	panelClicks []widget.Clickable
-	rightClose  widget.Clickable
-	panelOpen   widget.Clickable
+	rightOpen    bool
+	rightTab     int
+	rightTabs    [3]widget.Clickable
+	rightList    layout.List
+	panelClicks  []widget.Clickable
+	rightClose   widget.Clickable
+	panelOpen    widget.Clickable
+	defTreeClick widget.Clickable
+	defRawClick  widget.Clickable
+	defReadClick widget.Clickable
+	defEditClick widget.Clickable
 
 	detailW     int
 	detailDrag  bool
@@ -171,24 +194,26 @@ type Tool struct {
 }
 
 func New(initial ...string) *Tool {
-	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true}
+	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true, nextID: 1}
 	t.list.Axis = layout.Vertical
 	t.pathEd.SingleLine = true
 	t.pathEd.Submit = true
 	t.saveFolder.SingleLine = true
 	t.saveFolder.Submit = true
-	t.saveFolder.SetText("Inbox")
+	t.saveFolder.SetText("Root")
 	t.libList.Axis = layout.Vertical
 	t.rightList.Axis = layout.Vertical
-	t.rawEditor.ReadOnly = true
-	t.rawEditor.SingleLine = false
 	t.editEditor.SingleLine = false
 	t.editEditor.InputHint = key.HintText
 	t.findEditor.SingleLine = true
 	t.findEditor.Submit = true
 	t.findEditor.InputHint = key.HintText
-	if p, err := prefs.Load(); err == nil && p.DetailWidth >= 180 {
-		t.detailW = p.DetailWidth
+	if p, err := prefs.Load(); err == nil {
+		if p.DetailWidth >= 180 {
+			t.detailW = p.DetailWidth
+		}
+		t.defaultRaw = p.JSONView == "raw"
+		t.defaultEditable = p.JSONEditable
 	}
 	t.renameEditor.SingleLine = true
 	t.renameEditor.Submit = true
@@ -246,6 +271,7 @@ func (t *Tool) OpenFile(path string) error {
 	t.mu.Unlock()
 	t.dirty = true
 	t.selRow = 0
+	t.applyDefaultView(d)
 	slog.Info("json: opened", "path", path, "bytes", d.Size(), "mmap", true)
 	t.invalidate()
 	return nil
@@ -258,8 +284,8 @@ func (t *Tool) addDocument(d *Document) {
 	t.mu.Unlock()
 	t.dirty = true
 	t.selRow = 0
-	t.rawView = false
 	t.copyNote = ""
+	t.applyDefaultView(d)
 	t.invalidate()
 }
 
@@ -347,6 +373,8 @@ func (t *Tool) jump(docID uint64, segs []PathSeg, start int) {
 	t.mu.Lock()
 	t.active = idx
 	t.mu.Unlock()
+	t.rawView = false
+	t.editing = false
 
 	d.ClearFocus()
 	parent := d.Root()

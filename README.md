@@ -6,20 +6,33 @@ The container owns the rail, routing, keyboard focus, light/dark theme and the o
 
 Ships with **JSON** and **Base64**. Five contract stubs (`Text`, `Diff`, `CSV`, `Regex`, `UUID`, `YAML`) exist only behind `-tags stubtools` for the G0 evidence, so the product rail stays clean.
 
-![JSON tool](docs/screenshot-json.png)
+![JSON tree view](docs/screenshot-json.png)
+![JSON Raw view](docs/screenshot-raw.png)
+![In-app library](docs/screenshot-library.png)
 ![Base64 tool](docs/screenshot-base64.png)
 
 ## JSON
 
-- Memory-mapped files, unlimited tabs, whole-file search through the shell.
-- Paste from clipboard (`Ctrl/Cmd+V`), including escaped log payloads: the unescaped form is shown by default, and `E` toggles the escaped source.
-- Ctrl+F searches inside the active document; hits jump and expand ancestors without re-running search.
+- No file-path prompt for new work: the `+` menu starts with **Paste from
+  clipboard**, then New blank, Saved files, and Open from disk as the fallback.
+- Paste plain JSON or escaped log JSON. Escapes are detected and unescaped
+  automatically; the original escaped text is kept and can be switched back in
+  Raw (`E`).
+- **Tree** and **Raw** are separate views. Raw has its own **Edit / Read-only**
+  toggle, so viewing and editing are not the same switch. Beautify and Minify
+  work from either view.
+- Persisted defaults: choose **Tree/Raw** and **Read-only/Editable** in the
+  right-side File panel; new documents start that way.
+- Escape flow: `Copy as escaped string` turns the JSON into one escaped string
+  ready for a log; `Unescape to new tab` detects escaped text and opens the
+  unescaped JSON. `Copy` in Raw copies exactly what is on screen.
+- Saved documents live in the in-app Library, rooted at **Root** (no Inbox).
+  `Ctrl/Cmd+S` opens the folder picker; folders and files can be listed, picked,
+  created and deleted entirely in the app UI. The OS storage location is an
+  implementation detail.
+- `Ctrl/Cmd+F` searches the active document; `Ctrl/Cmd+K` searches all open
+  documents *and* every JSON file saved in the Library, then jumps to the match.
 - Tree folding at any depth, inline collapsed summaries, node detail (type, bytes, children, depth, path).
-- Edit mode with undo/redo, live validation, format, minify, copy-all, save.
-- `Ctrl/Cmd+S` opens the library folder picker. Folders and documents are listed,
-  created and deleted in-app; the OS storage location is an implementation detail.
-  The Library supports listing, picking, creating folders, deleting folders/files,
-  and saving into the selected folder.
 - Invalid JSON shows line/column and a highlighted offending byte.
 - 2GB mmap path with bounded child indexing; search jumps use a focus path instead of indexing all preceding siblings.
 
@@ -55,12 +68,16 @@ Install Go, then from PowerShell or Git Bash:
 
 ```powershell
 go run .
-make build                 # bin\tools.exe (if make is installed)
+make build                 # bin\tools.exe, no console window
 # or without make:
-go build -trimpath -o bin\tools.exe .
+go build -trimpath -ldflags="-H windowsgui" -o bin\tools.exe .
 ```
 
-The Windows build uses Direct3D 11 through Gio and does not need a C compiler.
+The `-H windowsgui` linker flag is required: without it Windows opens a
+console window behind the app. The Windows build uses Direct3D 11 through
+Gio and does not need a C compiler. During `go run .` development you still
+see the console Go attaches; the built `.exe` is the seamless double-click
+target.
 
 ### Linux development
 
@@ -84,6 +101,25 @@ make windows  native Windows build (fails on other hosts)
 make macos    native macOS build (fails on other hosts)
 make gates    Linux/Xvfb measurement scripts
 ```
+
+### JSON shortcuts
+
+```text
+Ctrl/Cmd+V        paste (plain or escaped JSON)
+Ctrl/Cmd+N        new blank document
+Ctrl/Cmd+O        open from disk (fallback)
+Ctrl/Cmd+S        save to the in-app Library
+Ctrl/Cmd+F        find in the active document
+Ctrl/Cmd+K        search all open documents and saved Library files
+L                 Library
+T / R             Tree / Raw view
+Ctrl/Cmd+E        make Raw editable (or read-only)
+E                 switch escaped source / JSON in Raw (read-only)
+```
+
+`E` in the Tree view toggles escaped/unescaped values; in Raw read-only it
+switches between the original escaped source and the JSON payload. While
+editing, `Ctrl/Cmd+E` toggles editable/read-only.
 
 ### Text size
 

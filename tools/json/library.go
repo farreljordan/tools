@@ -85,7 +85,7 @@ func (t *Tool) refreshLibrary() {
 			}
 		}
 	}
-	root := get("Inbox")
+	root := get("Root")
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
 			continue
@@ -101,15 +101,15 @@ func (t *Tool) refreshLibrary() {
 		sort.Slice(g.Files, func(i, j int) bool { return g.Files[i].Mod.After(g.Files[j].Mod) })
 		names = append(names, name)
 	}
-	if _, ok := groups["Inbox"]; !ok {
-		groups["Inbox"] = &libGroup{Name: "Inbox"}
-		names = append(names, "Inbox")
+	if _, ok := groups["Root"]; !ok {
+		groups["Root"] = &libGroup{Name: "Root"}
+		names = append(names, "Root")
 	}
 	sort.Slice(names, func(i, j int) bool {
-		if names[i] == "Inbox" {
+		if names[i] == "Root" {
 			return true
 		}
-		if names[j] == "Inbox" {
+		if names[j] == "Root" {
 			return false
 		}
 		return names[i] < names[j]
@@ -118,8 +118,8 @@ func (t *Tool) refreshLibrary() {
 	for _, name := range names {
 		t.libGroups = append(t.libGroups, *groups[name])
 	}
-	if len(t.libGroups) > 0 && len(t.libOpen) == 0 {
-		t.libOpen[t.libGroups[0].Name] = true
+	t.libOpen["Root"] = true
+	if len(t.libGroups) > 0 { /* keep Root visible */
 	}
 	t.rebuildLibRows()
 }
@@ -315,8 +315,8 @@ func (t *Tool) deleteLibSelected(gtx layout.Context) {
 		return
 	}
 	if r.group {
-		if r.name == "Inbox" {
-			t.libFolderErr = "Inbox cannot be deleted"
+		if r.name == "Root" {
+			t.libFolderErr = "Root cannot be deleted"
 			return
 		}
 		err = os.RemoveAll(filepath.Join(dir, r.name))
@@ -367,7 +367,7 @@ func (t *Tool) activateLibRow(gtx layout.Context) {
 func groupOf(path string) string {
 	dir := filepath.Dir(path)
 	if filepath.Base(dir) == "library" {
-		return "Inbox"
+		return "Root"
 	}
 	return filepath.Base(dir)
 }

@@ -7,10 +7,14 @@ ifeq ($(OS),Windows_NT)
 EXE := .exe
 MKDIR := if not exist $(BIN_DIR) mkdir $(BIN_DIR)
 RM := rmdir /s /q
+# -H windowsgui links the GUI subsystem so double-clicking the .exe does not
+# open a console window behind the app.
+GUI_LDFLAGS := -H windowsgui
 else
 EXE :=
 MKDIR := mkdir -p $(BIN_DIR)
 RM := rm -rf
+GUI_LDFLAGS :=
 endif
 
 .PHONY: run build test fmt vet clean windows macos gates
@@ -20,7 +24,7 @@ run:
 
 build:
 	$(MKDIR)
-	go build -trimpath -o $(BIN_DIR)/$(APP)$(EXE) .
+	go build -trimpath $(if $(GUI_LDFLAGS),-ldflags="$(GUI_LDFLAGS)",) -o $(BIN_DIR)/$(APP)$(EXE) .
 
 test:
 	go test ./...
@@ -38,9 +42,9 @@ clean:
 windows:
 ifeq ($(OS),Windows_NT)
 	$(MKDIR)
-	go build -trimpath -o $(BIN_DIR)/$(APP).exe .
+	go build -trimpath -ldflags="-H windowsgui" -o $(BIN_DIR)/$(APP).exe .
 else
-	@echo "Build Windows on Windows: make build (or: go build -o bin/tools.exe .)"
+	@echo "Build Windows on Windows: make build (or: go build -ldflags=\"-H windowsgui\" -o bin/tools.exe .)"
 	@exit 1
 endif
 

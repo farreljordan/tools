@@ -88,6 +88,9 @@ func (t *Tool) startFind(gtx layout.Context) {
 	go func() {
 		defer d.release()
 		var scratch, lowerBuf []byte
+		mkHit := func(start int, segs []PathSeg, title string) tool.Hit {
+			return t.hit(d, start, segs, title)
+		}
 		searchDocument(t, ctx, d, lower, &scratch, &lowerBuf, func(h tool.Hit) bool {
 			t.findMu.Lock()
 			if t.findSeq != seq || ctx.Err() != nil || len(t.findHits) >= 200 {
@@ -101,7 +104,7 @@ func (t *Tool) startFind(gtx layout.Context) {
 				t.host.Invalidate()
 			}
 			return n < 200
-		})
+		}, mkHit)
 		t.findMu.Lock()
 		if t.findSeq == seq {
 			t.findDone = true

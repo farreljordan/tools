@@ -9,11 +9,11 @@ import (
 func TestRoundTripAndCorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := Save(Settings{Theme: "light", LastSaveFolder: "Inbox"}); err != nil {
+	if err := Save(Settings{Theme: "light", LastSaveFolder: "Root"}); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Load()
-	if err != nil || s.Theme != "light" || s.LastSaveFolder != "Inbox" {
+	if err != nil || s.Theme != "light" || s.LastSaveFolder != "Root" {
 		t.Fatalf("load = %+v, %v", s, err)
 	}
 	// A corrupt file must be reported, not silently treated as defaults.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/farreljordan/tools/internal/tool"
@@ -107,11 +109,13 @@ func (t *Tool) searchDocs(ctx context.Context, query string, yield tool.Yield) {
 	docs := t.retainDocs()
 	defer t.releaseDocs(docs)
 
+	open := map[string]bool{}
 	var scratch, lower []byte
 	for _, d := range docs {
 		if ctx.Err() != nil {
 			return
 		}
+		open[d.Path] = true
 		if strings.Contains(strings.ToLower(d.Name), q) {
 			root := d.root
 			segs := []PathSeg{{Start: root.Start, Kind: root.Kind}}
@@ -119,20 +123,64 @@ func (t *Tool) searchDocs(ctx context.Context, query string, yield tool.Yield) {
 				return
 			}
 		}
-		if !searchDocument(t, ctx, d, q, &scratch, &lower, yield) {
+		mkHit := func(start int, segs []PathSeg, title string) tool.Hit {
+			return t.hit(d, start, segs, title)
+		}
+		if !searchDocument(t, ctx, d, q, &scratch, &lower, yield, mkHit) {
 			return
 		}
 	}
+	t.searchLibraryFiles(ctx, q, open, &scratch, &lower, yield)
 }
 
-func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch, lower *[]byte, yield tool.Yield) bool {
+// searchLibraryFiles searches documents saved in the in-app library that are
+// not already open. Hits open the file on demand, so the palette can find every
+// stored document, not just the visible tabs.
+func (t *Tool) searchLibraryFiles(ctx context.Context, q string, open map[string]bool, scratch, lower *[]byte, yield tool.Yield) {
+	dir, err := libraryDir()
+	if err != nil {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil {
+			return nil
+		}
+		if e.IsDir() || filepath.Ext(e.Name()) != ".json" || open[path] {
+			return nil
+		}
+		d, err := openDocument(0, path)
+		if err != nil {
+			return nil
+		}
+		name := filepath.Base(path)
+		if strings.Contains(strings.ToLower(name), q) {
+			root := d.Root()
+			segs := []PathSeg{{Start: root.Start, Kind: root.Kind}}
+			if !yield(t.libraryHit(path, root.Start, segs, "file name")) {
+				d.Close()
+				return filepath.SkipAll
+			}
+		}
+		mkHit := func(start int, segs []PathSeg, title string) tool.Hit {
+			return t.libraryHit(path, start, segs, title)
+		}
+		ok := searchDocument(t, ctx, d, q, scratch, lower, yield, mkHit)
+		d.Close()
+		if !ok {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+}
+
+func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch, lower *[]byte, yield tool.Yield, mkHit func(int, []PathSeg, string) tool.Hit) bool {
 	data := d.data
 	root := d.root
 	qb := []byte(q)
 	if !root.Kind.container() {
 		if matchValue(data[root.Start:root.End], root.Kind, qb, scratch) {
 			segs := []PathSeg{{Start: root.Start, Kind: root.Kind}}
-			return yield(t.rootHit(d, root, segs))
+			return yield(fakeRootHit(d, mkHit, root, segs))
 		}
 		return true
 	}
@@ -197,12 +245,12 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 		if keyHit {
 			key := decodeStringString(data[keyStart:keyEnd])
 			title := "key: " + key
-			if !yield(t.hit(d, valStart, path, title)) {
+			if !yield(mkHit(valStart, path, title)) {
 				return false
 			}
 		} else if !kind.container() && matchValue(data[valStart:end], kind, qb, scratch) {
 			title := preview(data[valStart:end], kind)
-			if !yield(t.hit(d, valStart, path, title)) {
+			if !yield(mkHit(valStart, path, title)) {
 				return false
 			}
 		}
@@ -223,6 +271,53 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 		}
 	}
 	return true
+}
+
+func fakeRootHit(d *Document, mkHit func(int, []PathSeg, string) tool.Hit, n Node, segs []PathSeg) tool.Hit {
+	h := mkHit(n.Start, segs, "root")
+	return h
+}
+
+// libraryHit opens a saved library file on demand, then jumps to the match.
+func (t *Tool) libraryHit(path string, start int, segs []PathSeg, title string) tool.Hit {
+	segsCopy := append([]PathSeg(nil), segs...)
+	name := filepath.Base(path)
+	return tool.Hit{
+		Title:  truncateClean(title, 120),
+		Detail: name + " · " + Path(segs),
+		Target: start,
+		Action: func(h tool.Host) {
+			h.SelectTool("json")
+			if id := t.openPathForJump(path); id != 0 {
+				t.jump(id, segsCopy, start)
+			}
+		},
+	}
+}
+
+func (t *Tool) openPathForJump(path string) uint64 {
+	t.mu.RLock()
+	for _, d := range t.docs {
+		if d.Path == path {
+			id := d.ID
+			t.mu.RUnlock()
+			return id
+		}
+	}
+	t.mu.RUnlock()
+	t.mu.Lock()
+	id := t.nextID
+	t.nextID++
+	t.mu.Unlock()
+	d, err := openDocument(id, path)
+	if err != nil {
+		return 0
+	}
+	d.libraryPath = path
+	d.libraryGroup = groupOf(path)
+	d.label = filepath.Base(path)
+	t.addDocument(d)
+	return id
 }
 
 func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hit {
@@ -319,15 +414,17 @@ func containsFold(hay []byte, lowerQ []byte) bool {
 		if i < 0 {
 			return false
 		}
-		ok := true
-		for j := 1; j < n; j++ {
-			if lowerByte(rest[i+j]) != lowerQ[j] {
-				ok = false
-				break
+		if i+n <= len(rest) {
+			ok := true
+			for j := 1; j < n; j++ {
+				if lowerByte(rest[i+j]) != lowerQ[j] {
+					ok = false
+					break
+				}
 			}
-		}
-		if ok {
-			return true
+			if ok {
+				return true
+			}
 		}
 		rest = rest[i+1:]
 	}

@@ -23,11 +23,15 @@ type panelAction struct {
 
 func (t *Tool) panelActions() []panelAction {
 	return []panelAction{
-		{"New JSON", "Ctrl+N", ui.BtnSecondary, func(gtx layout.Context) { t.newDocument(gtx) }},
-		{"Open file", "Ctrl+O", ui.BtnSecondary, func(gtx layout.Context) { t.openPathBar(gtx) }},
-		{"Save to library", "Ctrl+S", ui.BtnPrimary, func(gtx layout.Context) { t.startSave(gtx) }},
+		{"New blank JSON", "Ctrl+N", ui.BtnSecondary, func(gtx layout.Context) { t.newDocument(gtx) }},
+		{"Paste from clipboard", "Ctrl+V", ui.BtnPrimary, func(gtx layout.Context) { t.requestPaste(gtx) }},
+		{"Open from disk", "Ctrl+O", ui.BtnSecondary, func(gtx layout.Context) { t.openPathBar(gtx) }},
+		{"Search all files", "Ctrl+K", ui.BtnSecondary, func(gtx layout.Context) { t.openGlobalSearch(gtx) }},
+		{"Save to library", "Ctrl+S", ui.BtnSecondary, func(gtx layout.Context) { t.startSave(gtx) }},
 		{"Find in file", "Ctrl+F", ui.BtnSecondary, func(gtx layout.Context) { t.openFind(gtx) }},
 		{"Copy all", "Ctrl+Shift+C", ui.BtnSecondary, func(gtx layout.Context) { t.copyAll(gtx) }},
+		{"Copy as escaped string", "", ui.BtnSecondary, func(gtx layout.Context) { t.escapeCopy(gtx) }},
+		{"Unescape to new tab", "", ui.BtnSecondary, func(gtx layout.Context) { t.unescapeToNew(gtx) }},
 		{"Format (pretty)", "", ui.BtnSecondary, func(gtx layout.Context) { t.formatJSON(true) }},
 		{"Minify", "", ui.BtnSecondary, func(gtx layout.Context) { t.formatJSON(false) }},
 		{"Validate", "", ui.BtnSecondary, func(gtx layout.Context) { t.validateNow() }},
@@ -125,22 +129,63 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.fileField(gtx, env, "path", d.Path)
+				return t.fileField(gtx, env, "location", documentLocation(d))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.fileField(gtx, env, "size", formatBytes(d.Size()))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.fileField(gtx, env, "storage", "memory-mapped, read-only")
+				return t.fileField(gtx, env, "storage", documentStorage(d))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				group := d.libraryGroup
 				if group == "" {
-					group = "—"
+					group = "Not stored yet"
 				}
-				return t.fileField(gtx, env, "library", group)
+				return t.fileField(gtx, env, "library folder", group)
 			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.SectionHeader(gtx, "DEFAULT VIEW")
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				for t.defTreeClick.Clicked(gtx) {
+					t.setDefaultView(false)
+				}
+				for t.defRawClick.Clicked(gtx) {
+					t.setDefaultView(true)
+				}
+				active := 0
+				if t.defaultRaw {
+					active = 1
+				}
+				return env.UI.Segmented(gtx, 28, 0, active,
+					ui.Segment{Label: "Tree", Click: &t.defTreeClick},
+					ui.Segment{Label: "Raw", Click: &t.defRawClick},
+				)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.Label(gtx, "RAW STARTS AS", th.Type.Micro, th.Palette.Faint, false)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				for t.defReadClick.Clicked(gtx) {
+					t.setDefaultEditable(false)
+				}
+				for t.defEditClick.Clicked(gtx) {
+					t.setDefaultEditable(true)
+				}
+				active := 0
+				if t.defaultEditable {
+					active = 1
+				}
+				return env.UI.Segmented(gtx, 28, 0, active,
+					ui.Segment{Label: "Read-only", Click: &t.defReadClick},
+					ui.Segment{Label: "Editable", Click: &t.defEditClick},
+				)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, fmt.Sprintf("%d open file(s)", t.DocCount()), th.Type.Small, th.Palette.Faint, false)
 			}),
@@ -160,4 +205,32 @@ func (t *Tool) fileField(gtx layout.Context, env tool.Env, label, value string) 
 			}),
 		)
 	})
+}
+
+// documentLocation keeps OS paths out of the normal UI. Pasted documents are
+// described by state; only files explicitly opened from disk show a path.
+func documentLocation(d *Document) string {
+	switch {
+	case d.libraryPath != "":
+		group := d.libraryGroup
+		if group == "" {
+			group = "Root"
+		}
+		return "Library · " + group
+	case d.tempPath != "":
+		return "Pasted · not stored yet"
+	default:
+		return d.Path
+	}
+}
+
+func documentStorage(d *Document) string {
+	switch {
+	case d.libraryPath != "":
+		return "in-app library · memory-mapped"
+	case d.tempPath != "":
+		return "temporary · save to library"
+	default:
+		return "original file · memory-mapped"
+	}
 }
