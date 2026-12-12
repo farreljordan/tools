@@ -100,15 +100,23 @@ type Tool struct {
 	saveFocus  bool
 	saveErr    string
 
-	libraryOpen bool
-	libGroups   []libGroup
-	libOpen     map[string]bool
-	libSel      int
-	libClicks   []widget.Clickable
-	libRows     []libRow
-	libList     layout.List
-	libScrim    widget.Clickable
-	copyErr     bool
+	libraryOpen    bool
+	libMode        int
+	libGroups      []libGroup
+	libOpen        map[string]bool
+	libSel         int
+	libClicks      []widget.Clickable
+	libRows        []libRow
+	libList        layout.List
+	libScrim       widget.Clickable
+	libNewFolder   bool
+	libFolderEd    widget.Editor
+	libFolderFocus bool
+	libFolderErr   string
+	libConfirmDel  bool
+	libNewClick    widget.Clickable
+	libDeleteClick widget.Clickable
+	copyErr        bool
 
 	rawView   bool
 	rawEditor widget.Editor
@@ -145,10 +153,13 @@ type Tool struct {
 	copyNote  string
 	copyAt    time.Time
 
+	rightOpen   bool
 	rightTab    int
 	rightTabs   [3]widget.Clickable
 	rightList   layout.List
 	panelClicks []widget.Clickable
+	rightClose  widget.Clickable
+	panelOpen   widget.Clickable
 
 	detailW     int
 	detailDrag  bool
@@ -160,7 +171,7 @@ type Tool struct {
 }
 
 func New(initial ...string) *Tool {
-	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270}
+	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true}
 	t.list.Axis = layout.Vertical
 	t.pathEd.SingleLine = true
 	t.pathEd.Submit = true
@@ -181,6 +192,8 @@ func New(initial ...string) *Tool {
 	}
 	t.renameEditor.SingleLine = true
 	t.renameEditor.Submit = true
+	t.libFolderEd.SingleLine = true
+	t.libFolderEd.Submit = true
 	for _, p := range initial {
 		if p == "" {
 			continue

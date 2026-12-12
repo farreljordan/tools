@@ -16,7 +16,10 @@ Ships with **JSON** and **Base64**. Five contract stubs (`Text`, `Diff`, `CSV`, 
 - Ctrl+F searches inside the active document; hits jump and expand ancestors without re-running search.
 - Tree folding at any depth, inline collapsed summaries, node detail (type, bytes, children, depth, path).
 - Edit mode with undo/redo, live validation, format, minify, copy-all, save.
-- `Ctrl/Cmd+S` saves into the app library under `<config>/tools/library/<group>/`; files are grouped by folder, visible in the in-app Library, and can be renamed or deleted.
+- `Ctrl/Cmd+S` opens the library folder picker. Folders and documents are listed,
+  created and deleted in-app; the OS storage location is an implementation detail.
+  The Library supports listing, picking, creating folders, deleting folders/files,
+  and saving into the selected folder.
 - Invalid JSON shows line/column and a highlighted offending byte.
 - 2GB mmap path with bounded child indexing; search jumps use a focus path instead of indexing all preceding siblings.
 

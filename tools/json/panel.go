@@ -42,7 +42,7 @@ func (t *Tool) detail(gtx layout.Context, env tool.Env, d *Document) {
 	ui.Fill(gtx, th.Palette.Panel, image.Rectangle{Max: gtx.Constraints.Max})
 	headH := gtx.Dp(unit.Dp(40))
 	head := image.Rect(0, 0, gtx.Constraints.Max.X, headH)
-	ui.CenterRow(gtx, head, unit.Dp(12), unit.Dp(12), func(gtx layout.Context) layout.Dimensions {
+	ui.CenterRow(gtx, head, unit.Dp(12), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {
 		for t.rightTabs[0].Clicked(gtx) {
 			t.rightTab = 0
 		}
@@ -52,10 +52,23 @@ func (t *Tool) detail(gtx layout.Context, env tool.Env, d *Document) {
 		for t.rightTabs[2].Clicked(gtx) {
 			t.rightTab = 2
 		}
-		return env.UI.Segmented(gtx, 26, 0, t.rightTab,
-			ui.Segment{Label: "Inspect", Click: &t.rightTabs[0]},
-			ui.Segment{Label: "Actions", Click: &t.rightTabs[1]},
-			ui.Segment{Label: "File", Click: &t.rightTabs[2]},
+		for t.rightClose.Clicked(gtx) {
+			t.rightOpen = false
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.Segmented(gtx, 26, 0, t.rightTab,
+					ui.Segment{Label: "Inspect", Click: &t.rightTabs[0]},
+					ui.Segment{Label: "Actions", Click: &t.rightTabs[1]},
+					ui.Segment{Label: "File", Click: &t.rightTabs[2]},
+				)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.IconButton(gtx, &t.rightClose, "×", "Close right panel", 24, false)
+			}),
 		)
 	})
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, headH, gtx.Constraints.Max.X, headH+1))

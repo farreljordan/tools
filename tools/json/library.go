@@ -5,9 +5,7 @@ import (
 	"image"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"time"
 
@@ -17,11 +15,9 @@ import (
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/farreljordan/tools/internal/prefs"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
 )
@@ -102,12 +98,12 @@ func (t *Tool) refreshLibrary() {
 	}
 	var names []string
 	for name, g := range groups {
-		if len(g.Files) == 0 {
-			delete(groups, name)
-			continue
-		}
 		sort.Slice(g.Files, func(i, j int) bool { return g.Files[i].Mod.After(g.Files[j].Mod) })
 		names = append(names, name)
+	}
+	if _, ok := groups["Inbox"]; !ok {
+		groups["Inbox"] = &libGroup{Name: "Inbox"}
+		names = append(names, "Inbox")
 	}
 	sort.Slice(names, func(i, j int) bool {
 		if names[i] == "Inbox" {
@@ -150,7 +146,26 @@ func (t *Tool) rebuildLibRows() {
 func (t *Tool) openLibrary(gtx layout.Context) {
 	t.refreshLibrary()
 	t.libraryOpen = true
+	t.libMode = 0
 	t.libSel = 0
+	t.libNewFolder = false
+	t.libConfirmDel = false
+	if t.host != nil {
+		t.host.CaptureKeyboard(true)
+		t.host.Invalidate()
+	}
+}
+
+func (t *Tool) openSaveLibrary(gtx layout.Context) {
+	if t.Active() == nil {
+		return
+	}
+	t.refreshLibrary()
+	t.libraryOpen = true
+	t.libMode = 1
+	t.libSel = 0
+	t.libNewFolder = false
+	t.libConfirmDel = false
 	if t.host != nil {
 		t.host.CaptureKeyboard(true)
 		t.host.Invalidate()
@@ -159,6 +174,8 @@ func (t *Tool) openLibrary(gtx layout.Context) {
 
 func (t *Tool) closeLibrary(gtx layout.Context) {
 	t.libraryOpen = false
+	t.libNewFolder = false
+	t.libConfirmDel = false
 	if t.host != nil {
 		t.host.CaptureKeyboard(false)
 		t.host.Invalidate()
@@ -166,6 +183,33 @@ func (t *Tool) closeLibrary(gtx layout.Context) {
 }
 
 func (t *Tool) libraryKeys(gtx layout.Context) {
+	if t.libNewFolder {
+		if t.libFolderFocus {
+			t.libFolderFocus = false
+			gtx.Execute(key.FocusCmd{Tag: &t.libFolderEd})
+		}
+		for {
+			ev, ok := t.libFolderEd.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				t.tryCreateFolder(gtx)
+			}
+		}
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				t.libNewFolder = false
+				t.libFolderErr = ""
+				gtx.Execute(key.FocusCmd{})
+			}
+		}
+		return
+	}
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Name: key.NameUpArrow},
@@ -173,6 +217,10 @@ func (t *Tool) libraryKeys(gtx layout.Context) {
 			key.Filter{Name: key.NameReturn},
 			key.Filter{Name: key.NameEnter},
 			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameDeleteBackward},
+			key.Filter{Name: key.NameDeleteForward},
+			key.Filter{Name: "N"},
+			key.Filter{Name: "D"},
 		)
 		if !ok {
 			break
@@ -188,15 +236,102 @@ func (t *Tool) libraryKeys(gtx layout.Context) {
 		case key.NameUpArrow:
 			if t.libSel > 0 {
 				t.libSel--
+				t.libConfirmDel = false
 			}
 		case key.NameDownArrow:
 			if t.libSel < len(t.libRows)-1 {
 				t.libSel++
+				t.libConfirmDel = false
 			}
 		case key.NameReturn, key.NameEnter:
 			t.activateLibRow(gtx)
+		case key.NameDeleteBackward, key.NameDeleteForward, "D":
+			t.deleteLibSelected(gtx)
+		case "N":
+			t.startNewFolder(gtx)
 		}
 	}
+}
+
+func (t *Tool) startNewFolder(gtx layout.Context) {
+	t.libNewFolder = true
+	t.libFolderFocus = true
+	t.libFolderErr = ""
+	t.libFolderEd.SetText("")
+	if t.host != nil {
+		t.host.CaptureKeyboard(true)
+		t.host.Invalidate()
+	}
+}
+
+func (t *Tool) tryCreateFolder(gtx layout.Context) {
+	name := sanitizeName(t.libFolderEd.Text())
+	if name == "" {
+		t.libFolderErr = "Enter a folder name"
+		return
+	}
+	dir, err := libraryDir()
+	if err != nil {
+		t.libFolderErr = err.Error()
+		return
+	}
+	full := filepath.Join(dir, name)
+	if _, err := os.Stat(full); err == nil {
+		t.libFolderErr = "Folder already exists"
+		return
+	}
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		t.libFolderErr = err.Error()
+		return
+	}
+	t.libOpen[name] = true
+	t.libNewFolder = false
+	t.libFolderErr = ""
+	t.refreshLibrary()
+	for i, r := range t.libRows {
+		if r.group && r.name == name {
+			t.libSel = i
+			break
+		}
+	}
+	gtx.Execute(key.FocusCmd{})
+	t.invalidate()
+}
+
+func (t *Tool) deleteLibSelected(gtx layout.Context) {
+	if t.libSel < 0 || t.libSel >= len(t.libRows) {
+		return
+	}
+	r := t.libRows[t.libSel]
+	if !t.libConfirmDel {
+		t.libConfirmDel = true
+		t.setNotice("Press Delete again to remove "+r.name, true)
+		return
+	}
+	t.libConfirmDel = false
+	dir, err := libraryDir()
+	if err != nil {
+		t.libFolderErr = err.Error()
+		return
+	}
+	if r.group {
+		if r.name == "Inbox" {
+			t.libFolderErr = "Inbox cannot be deleted"
+			return
+		}
+		err = os.RemoveAll(filepath.Join(dir, r.name))
+	} else if r.path != "" {
+		err = os.Remove(r.path)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		t.libFolderErr = err.Error()
+		return
+	}
+	t.refreshLibrary()
+	if t.libSel >= len(t.libRows) {
+		t.libSel = len(t.libRows) - 1
+	}
+	t.invalidate()
 }
 
 func (t *Tool) activateLibRow(gtx layout.Context) {
@@ -205,12 +340,25 @@ func (t *Tool) activateLibRow(gtx layout.Context) {
 	}
 	r := t.libRows[t.libSel]
 	if r.group {
+		if t.libMode == 1 {
+			if err := t.saveActive(r.name); err != nil {
+				t.libFolderErr = err.Error()
+				t.setNotice("Save failed: "+err.Error(), true)
+				return
+			}
+			t.closeLibrary(gtx)
+			t.setNotice("Saved to "+r.name, false)
+			return
+		}
 		t.libOpen[r.name] = !t.libOpen[r.name]
 		t.rebuildLibRows()
 		return
 	}
+	if t.libMode == 1 {
+		return
+	}
 	if err := t.openLibraryFile(r.path, groupOf(r.path), r.mod); err != nil {
-		t.saveErr = err.Error()
+		t.libFolderErr = err.Error()
 		return
 	}
 	t.closeLibrary(gtx)
@@ -226,7 +374,6 @@ func groupOf(path string) string {
 
 func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	th := env.Theme
-	// Scrim over the content pane.
 	sz := gtx.Constraints.Max
 	for t.libScrim.Clicked(gtx) {
 		t.closeLibrary(gtx)
@@ -240,7 +387,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	if w > sz.X-gtx.Dp(unit.Dp(40)) {
 		w = sz.X - gtx.Dp(unit.Dp(40))
 	}
-	h := gtx.Dp(unit.Dp(430))
+	h := gtx.Dp(unit.Dp(440))
 	if h > sz.Y-gtx.Dp(unit.Dp(60)) {
 		h = sz.Y - gtx.Dp(unit.Dp(60))
 	}
@@ -249,32 +396,51 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	rect := image.Rect(x, y, x+w, y+h)
 	ui.RRect(gtx, th.Palette.Panel, rect, gtx.Dp(12))
 	ui.Border(gtx, th.Palette.Border, rect, gtx.Dp(12), 1)
-
 	off := op.Offset(rect.Min).Push(gtx.Ops)
 	defer off.Pop()
 	gtx.Constraints = layout.Exact(rect.Size())
 
-	headH := gtx.Dp(unit.Dp(56))
-	func() {
-		defer clip.Rect(image.Rect(0, 0, w, headH)).Push(gtx.Ops).Pop()
-		layout.Inset{Left: unit.Dp(18), Right: unit.Dp(14), Top: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "Library", th.Type.Large, th.Palette.Fg, false)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					dir, _ := libraryDir()
-					return env.UI.Label(gtx, ui.Ellipsis(dir, 70), th.Type.Micro, th.Palette.Faint, false)
-				}),
-			)
-		})
-	}()
+	headH := gtx.Dp(unit.Dp(58))
+	for t.libNewClick.Clicked(gtx) {
+		t.startNewFolder(gtx)
+	}
+	ui.CenterRow(gtx, image.Rect(0, 0, w, headH), unit.Dp(18), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				title := "Library"
+				sub := "App storage · list, pick, create or delete folders"
+				if t.libMode == 1 {
+					title = "Save to folder"
+					sub = "Pick a folder, or create a new one"
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, title, th.Type.Large, th.Palette.Fg, false)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, sub, th.Type.Micro, th.Palette.Faint, false)
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.Button(gtx, &t.libNewClick, ui.ButtonStyle{Label: "New folder", Shortcut: "N"})
+			}),
+		)
+	})
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, headH, w, headH+1))
 
-	listRect := image.Rect(6, headH+6, w-6, h-gtx.Dp(unit.Dp(48)))
+	listTop := headH + 1
+	if t.libNewFolder {
+		barH := gtx.Dp(unit.Dp(50))
+		barRect := image.Rect(0, listTop, w, listTop+barH)
+		env.UI.PromptBar(gtx, barRect, "New folder", "Folder name", t.libFolderErr, "↵ create   esc cancel", &t.libFolderEd)
+		listTop += barH
+	}
+
+	listRect := image.Rect(6, listTop+4, w-6, h-gtx.Dp(unit.Dp(44)))
 	if len(t.libRows) == 0 {
 		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return env.UI.Label(gtx, "Nothing saved yet. Paste JSON and press Ctrl/Cmd+S.", th.Type.Body, th.Palette.Muted, false)
+			return env.UI.Label(gtx, "No saved files yet. Create a folder, then save a document into it.", th.Type.Body, th.Palette.Muted, false)
 		})
 	} else {
 		off := op.Offset(listRect.Min).Push(gtx.Ops)
@@ -290,26 +456,32 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 
 	foot := image.Rect(0, h-gtx.Dp(unit.Dp(42)), w, h)
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(foot.Min.X, foot.Min.Y, foot.Max.X, foot.Min.Y+1))
-	rectLayout(gtx, foot, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = foot.Dy()
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "↑↓ move   ↵ open / fold   esc close", th.Type.Micro, th.Palette.Faint, false)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					for t.revealClick.Clicked(gtx) {
-						dir, _ := libraryDir()
-						if err := revealFolder(dir); err != nil {
-							t.setNotice("Could not open folder: "+err.Error(), true)
-						}
-					}
-					return t.revealClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, "Open folder", th.Type.Small, th.Palette.Accent, false)
-					})
-				}),
-			)
-		})
+	for t.libDeleteClick.Clicked(gtx) {
+		t.deleteLibSelected(gtx)
+	}
+	ui.CenterRow(gtx, foot, unit.Dp(16), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
+		hint := "↑↓ move   ↵ open / fold   n new folder   d delete   esc close"
+		if t.libMode == 1 {
+			hint = "↑↓ move   ↵ save into folder   n new folder   d delete   esc close"
+		}
+		if t.libConfirmDel {
+			hint = "Press Delete again to confirm"
+		}
+		if t.libFolderErr != "" {
+			hint = t.libFolderErr
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				col := th.Palette.Faint
+				if t.libConfirmDel || t.libFolderErr != "" {
+					col = th.Palette.Error
+				}
+				return env.UI.Label(gtx, hint, th.Type.Micro, col, false)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return env.UI.Button(gtx, &t.libDeleteClick, ui.ButtonStyle{Label: "Delete", Variant: ui.BtnDanger, Compact: true})
+			}),
+		)
 	})
 }
 
@@ -362,22 +534,6 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i int) layout.Dimensions
 	return d
 }
 
-func revealFolder(path string) error {
-	if path == "" {
-		return fmt.Errorf("no library folder")
-	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		cmd = exec.Command("explorer", path)
-	default:
-		cmd = exec.Command("xdg-open", path)
-	}
-	return cmd.Start()
-}
-
 func (t *Tool) requestPaste(gtx layout.Context) {
 	gtx.Execute(clipboard.ReadCmd{Tag: &t.pasteTag})
 }
@@ -428,27 +584,7 @@ func readLimited(r io.Reader, limit int) ([]byte, error) {
 }
 
 func (t *Tool) startSave(gtx layout.Context) {
-	d := t.Active()
-	if d == nil {
-		return
-	}
-	folder := d.libraryGroup
-	if folder == "" {
-		if p, err := prefs.Load(); err == nil && p.LastSaveFolder != "" {
-			folder = p.LastSaveFolder
-		} else {
-			folder = "Inbox"
-		}
-	}
-	t.saveBar = true
-	t.saveFocus = true
-	t.saveErr = ""
-	t.saveFolder.SetText(folder)
-	t.saveFolder.SetCaret(0, len(folder))
-	if t.host != nil {
-		t.host.CaptureKeyboard(true)
-		t.host.Invalidate()
-	}
+	t.openSaveLibrary(gtx)
 }
 
 func (t *Tool) trySave(gtx layout.Context) {

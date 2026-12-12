@@ -127,12 +127,15 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	}
 
 	// Tree + detail.
-	detailW := gtx.Dp(unit.Dp(t.detailW))
-	if detailW > gtx.Constraints.Max.X/2 {
-		detailW = gtx.Constraints.Max.X / 2
-	}
-	if detailW < gtx.Dp(unit.Dp(180)) {
-		detailW = gtx.Dp(unit.Dp(180))
+	detailW := 0
+	if t.rightOpen {
+		detailW = gtx.Dp(unit.Dp(t.detailW))
+		if detailW > gtx.Constraints.Max.X/2 {
+			detailW = gtx.Constraints.Max.X / 2
+		}
+		if detailW < gtx.Dp(unit.Dp(180)) {
+			detailW = gtx.Dp(unit.Dp(180))
+		}
 	}
 	statusH := gtx.Dp(unit.Dp(28))
 	body := image.Rect(0, y, gtx.Constraints.Max.X, gtx.Constraints.Max.Y-statusH)
@@ -157,10 +160,12 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		})
 		ui.Fill(gtx, env.Theme.Palette.BorderSoft, image.Rect(split, body.Min.Y, split+1, body.Max.Y))
-		rectLayout(gtx, detail, func(gtx layout.Context) layout.Dimensions {
-			t.detail(gtx, env, d)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
+		if t.rightOpen {
+			rectLayout(gtx, detail, func(gtx layout.Context) layout.Dimensions {
+				t.detail(gtx, env, d)
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}
 	}
 
 	if !t.editing && t.rightTab == 0 && !t.findOpen && floatRect.Dy() > gtx.Dp(unit.Dp(240)) {
@@ -243,7 +248,7 @@ func (t *Tool) tabsBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 				if i == active {
 					c = th.Palette.Fg
 				}
-				layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				ui.CenterRow(gtx, image.Rectangle{Max: gtx.Constraints.Min}, 0, 0, func(gtx layout.Context) layout.Dimensions {
 					return env.UI.Label(gtx, ui.Ellipsis(name, 30), env.Theme.Type.Small, c, false)
 				})
 				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
@@ -252,7 +257,9 @@ func (t *Tool) tabsBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			})
 		})
-		cr := image.Rect(r.Max.X-gtx.Dp(24), r.Min.Y+gtx.Dp(4), r.Max.X-gtx.Dp(5), r.Min.Y+gtx.Dp(23))
+		closeH := gtx.Dp(18)
+		closeY := r.Min.Y + (r.Dy()-closeH)/2
+		cr := image.Rect(r.Max.X-gtx.Dp(24), closeY, r.Max.X-gtx.Dp(6), closeY+closeH)
 		for t.tabClose[i].Clicked(gtx) {
 			t.pendingClose = i
 		}
@@ -375,6 +382,15 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 					}
 				}
 				return env.UI.Button(gtx, &t.copyClick, ui.ButtonStyle{Label: "Copy", Shortcut: "C"})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !t.rightOpen {
+					for t.panelOpen.Clicked(gtx) {
+						t.rightOpen = true
+					}
+					return env.UI.Button(gtx, &t.panelOpen, ui.ButtonStyle{Label: "Panel", Variant: ui.BtnGhost})
+				}
+				return layout.Dimensions{}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.menuClick.Clicked(gtx) {
@@ -1050,6 +1066,7 @@ func (t *Tool) handleKeys(gtx layout.Context) {
 		{Name: "F", Required: key.ModShortcut},
 		{Name: "E", Required: key.ModShortcut},
 		{Name: "N", Required: key.ModShortcut},
+		{Name: "B", Required: key.ModShortcut | key.ModShift},
 		{Name: key.NameF2},
 		{Name: key.NameDeleteBackward},
 		{Name: key.NameDeleteForward},
@@ -1069,7 +1086,7 @@ func (t *Tool) handleKeys(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
-		if e.Modifiers.Contain(key.ModShortcut) && e.Name != "O" && e.Name != "V" && e.Name != "S" && e.Name != "F" && e.Name != "E" && e.Name != "N" {
+		if e.Modifiers.Contain(key.ModShortcut) && e.Name != "O" && e.Name != "V" && e.Name != "S" && e.Name != "F" && e.Name != "E" && e.Name != "N" && e.Name != "B" {
 			continue
 		}
 		switch e.Name {
@@ -1140,6 +1157,8 @@ func (t *Tool) handleKeys(gtx layout.Context) {
 			t.openFind(gtx)
 		case "N":
 			t.newDocument(gtx)
+		case "B":
+			t.rightOpen = !t.rightOpen
 		case key.NameF2:
 			t.startRename(gtx)
 		case key.NameDeleteBackward, key.NameDeleteForward:
