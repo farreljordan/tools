@@ -228,6 +228,7 @@ func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Re
 			continue
 		}
 		y := int(e.Position.Y) + track.Min.Y
+		DebugPointer("scroll."+e.Kind.String(), e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "track", track, "thumb", thumb)
 		switch e.Kind {
 		case pointer.Press:
 			c.sbDragging = true

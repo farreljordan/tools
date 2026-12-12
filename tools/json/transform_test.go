@@ -423,3 +423,26 @@ func TestEscapeViewSurvivesRawEditing(t *testing.T) {
 		t.Fatalf("Raw did not return to the escaped view: %s", got)
 	}
 }
+
+func TestHighlightStateUpdatesAndClears(t *testing.T) {
+	tl, _ := pastedTool(t, `{"name":"Ada"}`)
+	tl.rawView = true
+	tl.loadRawBuffer(tl.Active())
+	tl.findEditor.SetText("Ada")
+	tl.startFind(layout.Context{})
+	if got := tl.rawArea.Editor.SelectedText(); got != "Ada" {
+		t.Fatalf("Raw search selected %q", got)
+	}
+	if tl.matchSel == [2]int{} {
+		t.Fatal("Raw search did not record the match span")
+	}
+	tl.hlQuery = "ada"
+	tl.matchSel = [2]int{1, 4}
+	if err := tl.replaceData([]byte(`{"name":"Grace"}`), nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	tl.closeRetired()
+	if tl.hlQuery != "" || tl.matchSel != [2]int{} {
+		t.Fatalf("stale highlight after edit: query=%q match=%v", tl.hlQuery, tl.matchSel)
+	}
+}

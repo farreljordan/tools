@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
@@ -84,6 +85,9 @@ func (t *Tool) startFind(gtx layout.Context) {
 		a = min(a, b)
 		t.rawArea.Editor.SetCaret(a, a)
 		t.findInEditorText(true)
+		if ui.DebugEnabled() {
+			slog.Info("highlight", "view", "raw", "query", q, "count", n, "selection", t.matchSel)
+		}
 		t.invalidate()
 		return
 	}
@@ -307,6 +311,9 @@ func (t *Tool) findInEditorText(forward bool) bool {
 	e := s + utf8.RuneCountInString(text[idx:idx+len(q)])
 	t.rawArea.Editor.SetCaret(e, s)
 	t.matchSel = [2]int{s, e}
+	if ui.DebugEnabled() {
+		slog.Info("highlight", "view", "raw", "query", q, "selection", t.matchSel)
+	}
 	n := strings.Count(hay[:idx], q) + 1
 	t.findMu.Lock()
 	t.findCur = n

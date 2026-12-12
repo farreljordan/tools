@@ -106,6 +106,13 @@ with *Copy path* and *Open folder*, so a broken run can be sent to an agent
 without hunting through the OS. Panics, UI errors and tool notifications are
 recorded there.
 
+For pointer/DPI issues (especially Windows display scaling), run once with
+`TOOLS_INPUT_DEBUG=1`. Splitter drags, scrollbar drags and Raw/Tree highlight
+updates then write lines such as
+`input where=splitter.drag x=… pxPerDp=… splitter="Resize panel"` and
+`highlight view=raw query=… selection=…` to the log. Reproduce at 100%, 125%
+and 150%, then send the log: it shows the exact pointer scale the app received.
+
 ## Build and run
 
 Go 1.24+ is required. Build on the OS you use; cross-compiling is only promised

@@ -47,6 +47,7 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 		case pointer.Leave:
 			s.hovered = false
 		case pointer.Press:
+			DebugPointer("splitter.press", e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "splitter", s.Label)
 			if e.Buttons.Contain(pointer.ButtonPrimary) {
 				s.Dragging = true
 				s.pressX = e.Position.X
@@ -61,9 +62,11 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 				s.startPx = float32(cur) * s.pxPerDp
 			}
 		case pointer.Drag:
+			DebugPointer("splitter.drag", e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "splitter", s.Label, "dragging", s.Dragging)
 			if s.Dragging {
 				px := s.startPx + float32(sign)*(e.Position.X-s.pressX)
 				w = int(px/s.pxPerDp + 0.5)
+				DebugPointer("splitter.result", e.Position.X, e.Position.Y, s.pxPerDp, "splitter", s.Label, "width", w)
 				changed = true
 			}
 		case pointer.Release, pointer.Cancel:
