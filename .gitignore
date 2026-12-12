@@ -5,4 +5,4 @@ dist/
 *.test
 .DS_Store
 *.log
-docs/shots/
+**/docs/shots/

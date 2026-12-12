@@ -64,4 +64,4 @@ gates:
 # Headless end-to-end workflow + screenshots (needs a GPU, no window system).
 SHOTS_DIR ?= docs/shots
 shots:
-	TOOLS_SHOTS=$(SHOTS_DIR) go test ./internal/shell -run TestScreenshots -count=1 -v
+	TOOLS_SHOTS=$(abspath $(SHOTS_DIR)) go test ./internal/shell -run TestScreenshots -count=1 -v
