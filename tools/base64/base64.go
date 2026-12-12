@@ -243,7 +243,11 @@ func (t *Tool) pane(gtx layout.Context, env tool.Env, label string, ed *widget.E
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				style := material.Editor(env.UI.Material, ed, "")
+				hint := "Paste or type text…"
+				if label == "OUTPUT" {
+					hint = "Result appears here…"
+				}
+				style := material.Editor(env.UI.Material, ed, hint)
 				style.Color = th.Palette.Fg
 				style.TextSize = th.Type.Code
 				style.Font = ui.Face(true)
