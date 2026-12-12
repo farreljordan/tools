@@ -26,6 +26,13 @@ Ships with **JSON** and **Base64**. Five contract stubs (`Text`, `Diff`, `CSV`, 
 - PNG/JPEG/GIF input and decoded-image preview.
 - Paste, swap, clear, copy.
 
+## UI
+
+The shell and both tools use one control kit (`internal/ui/kit.go`): 28dp buttons,
+keycap badges, segmented controls, toggle rows, action rows, prompt bars and centered
+layout regions. JSON has a right-side `Inspect / Actions / File` panel; Base64 has
+`Options / Actions`. Both fit the 840×560 minimum window and have light/dark themes.
+
 ## Run
 
 ```sh

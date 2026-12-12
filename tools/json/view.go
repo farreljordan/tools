@@ -136,6 +136,7 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	}
 	statusH := gtx.Dp(unit.Dp(28))
 	body := image.Rect(0, y, gtx.Constraints.Max.X, gtx.Constraints.Max.Y-statusH)
+	floatRect := body
 	if body.Dy() > 0 && t.editing {
 		rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
 			t.editorPane(gtx, env)
@@ -150,6 +151,7 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 		split := body.Max.X - detailW
 		tree := image.Rect(body.Min.X, body.Min.Y, split, body.Max.Y)
 		detail := image.Rect(split, body.Min.Y, body.Max.X, body.Max.Y)
+		floatRect = tree
 		rectLayout(gtx, tree, func(gtx layout.Context) layout.Dimensions {
 			t.tree(gtx, env, d)
 			return layout.Dimensions{Size: gtx.Constraints.Max}
@@ -161,8 +163,8 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 		})
 	}
 
-	if !t.editing && body.Dy() > gtx.Dp(unit.Dp(260)) {
-		t.floatingBar(gtx, env, d, body)
+	if !t.editing && t.rightTab == 0 && !t.findOpen && floatRect.Dy() > gtx.Dp(unit.Dp(240)) {
+		t.floatingBar(gtx, env, d, floatRect)
 	}
 	status := image.Rect(0, gtx.Constraints.Max.Y-statusH, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
 	rectLayout(gtx, status, func(gtx layout.Context) layout.Dimensions {

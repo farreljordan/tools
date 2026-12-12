@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -66,6 +67,8 @@ func (t *Tool) rightPanel(gtx layout.Context, env tool.Env) {
 	}
 	func() {
 		defer clip.Rect(body).Push(gtx.Ops).Pop()
+		off := op.Offset(body.Min).Push(gtx.Ops)
+		defer off.Pop()
 		gtx.Constraints = layout.Constraints{Max: body.Size()}
 		if t.rightTab == 0 {
 			t.optionsPanel(gtx, env)

@@ -5,6 +5,7 @@ import (
 	"image"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -64,6 +65,8 @@ func (t *Tool) detail(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	func() {
 		defer clip.Rect(body).Push(gtx.Ops).Pop()
+		off := op.Offset(body.Min).Push(gtx.Ops)
+		defer off.Pop()
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Max: body.Size()}
 		switch t.rightTab {
