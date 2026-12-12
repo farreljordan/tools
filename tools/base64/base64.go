@@ -16,7 +16,6 @@ import (
 
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -436,77 +435,6 @@ func (t *Tool) swap() {
 	t.input.SetText(out)
 	t.output.SetText(in)
 	t.err = ""
-}
-
-func (t *Tool) button(gtx layout.Context, env tool.Env, c *widget.Clickable, label string, primary bool) layout.Dimensions {
-	th := env.Theme
-	w := env.UI.Measure(gtx, label, th.Type.Small, false).X + gtx.Dp(24)
-	h := gtx.Dp(28)
-	rect := image.Rect(0, 0, w, h)
-	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Palette.Panel
-		fg := th.Palette.Muted
-		if primary {
-			bg = th.Palette.Accent
-			fg = th.Palette.AccentFg
-		} else if c.Hovered() {
-			bg = th.Palette.PanelRaised
-		}
-		ui.RRect(gtx, bg, rect, gtx.Dp(6))
-		if !primary {
-			ui.Border(gtx, th.Palette.Border, rect, gtx.Dp(6), 1)
-		}
-		func() {
-			defer clip.Rect(rect).Push(gtx.Ops).Pop()
-			gtx.Constraints = layout.Exact(rect.Size())
-			layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, label, th.Type.Small, fg, false)
-			})
-		}()
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Size()}
-	})
-}
-
-func (t *Tool) toggle(gtx layout.Context, env tool.Env, c *widget.Clickable, label string, on bool) layout.Dimensions {
-	th := env.Theme
-	w := env.UI.Measure(gtx, label, th.Type.Small, false).X + gtx.Dp(34)
-	h := gtx.Dp(28)
-	rect := image.Rect(0, 0, w, h)
-	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Palette.Panel
-		border := th.Palette.Border
-		if on {
-			bg = th.Palette.Selection
-			border = th.Palette.Accent
-		}
-		ui.RRect(gtx, bg, rect, gtx.Dp(6))
-		ui.Border(gtx, border, rect, gtx.Dp(6), 1)
-		func() {
-			defer clip.Rect(rect).Push(gtx.Ops).Pop()
-			layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = h
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(6)
-						if on {
-							ui.RRect(gtx, th.Palette.Accent, image.Rect(0, 0, sz, sz), sz/2)
-						}
-						return layout.Dimensions{Size: image.Pt(sz, sz)}
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Muted, false)
-					}),
-				)
-			})
-		}()
-		semantic.ClassOp(semantic.CheckBox).Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
-		semantic.SelectedOp(on).Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Size()}
-	})
 }
 
 func (t *Tool) imageBar(gtx layout.Context, env tool.Env, max image.Point) {

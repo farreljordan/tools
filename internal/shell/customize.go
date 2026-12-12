@@ -3,10 +3,13 @@ package shell
 import (
 	"image"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -162,9 +165,18 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 					a.moveTool(i, 1)
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.custSmall(gtx, &a.custUp[i], true, "Move up")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.custSmall(gtx, &a.custDown[i], false, "Move down")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return a.custRow[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return ui.CenterRow(gtx, image.Rectangle{Max: rowRect.Size()}, unit.Dp(10), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
+							return ui.CenterRow(gtx, image.Rectangle{Max: gtx.Constraints.Max}, unit.Dp(2), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										sz := gtx.Dp(16)
@@ -188,14 +200,6 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 							})
 						})
 					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return a.custSmall(gtx, &a.custUp[i], "▲", "Move up")
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return a.custSmall(gtx, &a.custDown[i], "▼", "Move down")
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 				)
 			})
 		}
@@ -215,7 +219,7 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 	})
 }
 
-func (a *App) custSmall(gtx layout.Context, c *widget.Clickable, glyph, label string) layout.Dimensions {
+func (a *App) custSmall(gtx layout.Context, c *widget.Clickable, up bool, label string) layout.Dimensions {
 	sz := gtx.Dp(unit.Dp(26))
 	gtx.Constraints = layout.Exact(image.Pt(sz, sz))
 	rect := image.Rectangle{Max: image.Pt(sz, sz)}
@@ -223,9 +227,26 @@ func (a *App) custSmall(gtx layout.Context, c *widget.Clickable, glyph, label st
 		if c.Hovered() {
 			ui.RRect(gtx, a.th.Palette.PanelRaised, rect, gtx.Dp(5))
 		}
-		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return a.ui.Label(gtx, glyph, unit.Sp(15), a.th.Palette.Muted, false)
-		})
+		col := a.th.Palette.Muted
+		if c.Hovered() {
+			col = a.th.Palette.Fg
+		}
+		cx := sz / 2
+		cy := sz / 2
+		d := gtx.Dp(4)
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		if up {
+			p.MoveTo(f32.Pt(float32(cx), float32(cy-d)))
+			p.LineTo(f32.Pt(float32(cx+d), float32(cy+d)))
+			p.LineTo(f32.Pt(float32(cx-d), float32(cy+d)))
+		} else {
+			p.MoveTo(f32.Pt(float32(cx), float32(cy+d)))
+			p.LineTo(f32.Pt(float32(cx+d), float32(cy-d)))
+			p.LineTo(f32.Pt(float32(cx-d), float32(cy-d)))
+		}
+		p.Close()
+		paint.FillShape(gtx.Ops, col, clip.Outline{Path: p.End()}.Op())
 		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
 		semantic.LabelOp(label).Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Size()}
