@@ -16,7 +16,6 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -336,41 +335,18 @@ func (t *Tool) validateNow() {
 }
 
 func (t *Tool) renameBarView(gtx layout.Context, env tool.Env, rect image.Rectangle) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Panel, rect)
-	ui.Fill(gtx, th.Palette.Border, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, "Rename", th.Type.Small, th.Palette.Muted, false)
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ed := materialEditor(env, &t.renameEditor, "file name")
-				return ed.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if t.renameErr != "" {
-					return env.UI.Label(gtx, ui.Ellipsis(t.renameErr, 50), th.Type.Micro, th.Palette.Error, false)
-				}
-				return env.UI.Label(gtx, ".json   ↵ rename   esc cancel", th.Type.Micro, th.Palette.Faint, false)
-			}),
-		)
-	})
+	env.UI.PromptBar(gtx, rect, "Rename", "File name (without .json)", t.renameErr, ".json   ↵ rename   esc cancel", &t.renameEditor)
 }
 
 func (t *Tool) deleteBarView(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	th := env.Theme
 	ui.Fill(gtx, th.Palette.Panel, rect)
-	ui.Fill(gtx, th.Palette.Border, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
+	ui.Fill(gtx, th.Palette.Error, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
 	if d := t.Active(); d != nil {
-		defer clip.Rect(rect).Push(gtx.Ops).Pop()
-		layout.Inset{Left: unit.Dp(14), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = rect.Dy()
+		ui.CenterRow(gtx, rect, unit.Dp(14), unit.Dp(12), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "Delete "+d.Label()+" and its file? This cannot be undone.", th.Type.Small, th.Palette.Error, false)
+					return env.UI.Label(gtx, "Delete “"+d.Label()+"” and its file? This cannot be undone.", th.Type.Small, th.Palette.Error, false)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return env.UI.Label(gtx, "↵ delete   esc cancel", th.Type.Micro, th.Palette.Faint, false)

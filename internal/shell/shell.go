@@ -449,15 +449,7 @@ func (a *App) brand(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return a.collapseClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(28), gtx.Dp(24)))
-					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return a.ui.Label(gtx, "»", unit.Sp(15), a.th.Palette.Faint, false)
-					})
-					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-					semantic.LabelOp("Expand sidebar").Add(gtx.Ops)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				})
+				return a.ui.IconButton(gtx, &a.collapseClick, "»", "Expand sidebar", 26, false)
 			}),
 		)
 	}
@@ -467,21 +459,12 @@ func (a *App) brand(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(32)
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return ui.CenterBox(gtx, image.Pt(gtx.Constraints.Max.X, gtx.Dp(32)), func(gtx layout.Context) layout.Dimensions {
 				return a.ui.Label(gtx, "tools", a.th.Type.Large, a.th.Palette.Fg, false)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.collapseClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(22), gtx.Dp(24)))
-				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, "«", unit.Sp(15), a.th.Palette.Faint, false)
-				})
-				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-				semantic.LabelOp("Collapse sidebar").Add(gtx.Ops)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			})
+			return a.ui.IconButton(gtx, &a.collapseClick, "«", "Collapse sidebar", 24, false)
 		}),
 	)
 }
@@ -523,8 +506,7 @@ func (a *App) searchButton(gtx layout.Context) layout.Dimensions {
 		}
 		ui.RRect(gtx, bg, rect, gtx.Dp(a.th.RadiusSmall))
 		ui.Border(gtx, a.th.Palette.Border, rect, gtx.Dp(a.th.RadiusSmall), 1)
-		d := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = h
+		d := ui.CenterRow(gtx, rect, unit.Dp(10), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return a.ui.SearchIcon(gtx, a.th.Palette.Muted, 16)
@@ -602,25 +584,23 @@ func (a *App) railItem(gtx layout.Context, t tool.Tool, idx int, sel bool) layou
 			ui.FocusRing(gtx, a.th.Palette.Focus, rect, gtx.Dp(7))
 		}
 		func() {
-			defer clip.Rect(rect).Push(gtx.Ops).Pop()
-			layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = h
+			ui.CenterRow(gtx, rect, unit.Dp(6), unit.Dp(6), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						sz := gtx.Dp(unit.Dp(26))
-						gtx.Constraints = layout.Exact(image.Pt(sz, sz))
-						iconRect := image.Rectangle{Max: image.Pt(sz, sz)}
 						iconBg := a.th.Palette.PanelRaised
 						iconFg := a.th.Palette.Muted
 						if sel {
 							iconBg = a.th.Palette.Accent
 							iconFg = a.th.Palette.AccentFg
 						}
-						ui.RRect(gtx, iconBg, iconRect, gtx.Dp(6))
-						layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return a.ui.Label(gtx, t.Icon().Glyph, unit.Sp(12), iconFg, true)
+						return ui.CenterBox(gtx, image.Pt(sz, sz), func(gtx layout.Context) layout.Dimensions {
+							box := image.Rect(0, 0, sz, sz)
+							ui.RRect(gtx, iconBg, box, gtx.Dp(6))
+							return ui.CenterBox(gtx, box.Size(), func(gtx layout.Context) layout.Dimensions {
+								return a.ui.Label(gtx, t.Icon().Glyph, unit.Sp(12), iconFg, true)
+							})
 						})
-						return layout.Dimensions{Size: iconRect.Size()}
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(9)}.Layout),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -686,33 +666,28 @@ func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return a.themeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = gtx.Dp(30)
-				return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				r := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(30))
+				if a.themeClick.Hovered() {
+					ui.RRect(gtx, a.th.Palette.PanelRaised, r, gtx.Dp(5))
+				}
+				ui.CenterRow(gtx, r, unit.Dp(6), unit.Dp(6), func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return a.ui.ThemeIcon(gtx, a.th.Palette.Muted, 15)
 						}),
 						layout.Rigid(layout.Spacer{Width: unit.Dp(7)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return a.ui.Label(gtx, label, a.th.Type.Small, a.th.Palette.Muted, false)
 						}),
 					)
 				})
+				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+				semantic.LabelOp(label + " mode").Add(gtx.Ops)
+				return layout.Dimensions{Size: r.Size()}
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.customizeClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(28), gtx.Dp(28)))
-				if a.customizeClick.Hovered() {
-					ui.RRect(gtx, a.th.Palette.PanelRaised, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(5))
-				}
-				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, "⋯", unit.Sp(16), a.th.Palette.Muted, false)
-				})
-				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-				semantic.LabelOp("Customize sidebar").Add(gtx.Ops)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			})
+			return a.ui.IconButton(gtx, &a.customizeClick, "⋯", "Customize sidebar", 28, false)
 		}),
 	)
 }
@@ -773,17 +748,7 @@ func (a *App) header(gtx layout.Context, rect image.Rectangle) {
 
 // shortcut is a small keycap.
 func shortcut(gtx layout.Context, r *ui.Renderer, th *theme.Theme, label string) layout.Dimensions {
-	sz := r.Measure(gtx, label, th.Type.Micro, false)
-	w, h := sz.X+gtx.Dp(20), gtx.Dp(19)
-	rect := image.Rectangle{Max: image.Pt(w, h)}
-	ui.RRect(gtx, th.Palette.PanelRaised, rect, gtx.Dp(4))
-	ui.Border(gtx, th.Palette.Border, rect, gtx.Dp(4), 1)
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Exact(rect.Size())
-	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return r.Label(gtx, label, th.Type.Micro, th.Palette.Muted, false)
-	})
-	return layout.Dimensions{Size: rect.Size()}
+	return r.Keycap(gtx, label)
 }
 
 // handleKeys owns global navigation. Tool-specific keys are read by the tool

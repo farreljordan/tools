@@ -479,28 +479,5 @@ func (t *Tool) closeSave(gtx layout.Context) {
 }
 
 func (t *Tool) saveBarView(gtx layout.Context, env tool.Env, rect image.Rectangle) {
-	th := env.Theme
-	ui.Fill(gtx, th.Palette.Panel, rect)
-	ui.Fill(gtx, th.Palette.Border, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-	func() {
-		defer clip.Rect(rect).Push(gtx.Ops).Pop()
-		layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, "Save to", th.Type.Small, th.Palette.Muted, false)
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					ed := materialEditor(env, &t.saveFolder, "Folder name, e.g. Project X")
-					return ed.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if t.saveErr != "" {
-						return env.UI.Label(gtx, ui.Ellipsis(t.saveErr, 60), th.Type.Micro, th.Palette.Error, false)
-					}
-					return env.UI.Label(gtx, "↵ save   esc cancel", th.Type.Micro, th.Palette.Faint, false)
-				}),
-			)
-		})
-	}()
+	env.UI.PromptBar(gtx, rect, "Save to", "Folder name, e.g. Project X", t.saveErr, "↵ save   esc cancel", &t.saveFolder)
 }

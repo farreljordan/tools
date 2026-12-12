@@ -7,9 +7,7 @@ import (
 	"strings"
 
 	"gioui.org/io/key"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -176,61 +174,47 @@ func (t *Tool) findBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 			count = fmt.Sprintf("%d+ …", len(hits))
 		}
 	}
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	layout.Inset{Left: unit.Dp(12), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = rect.Dy()
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	ui.CenterRow(gtx, rect, unit.Dp(12), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(unit.Dp(6))}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.SearchIcon(gtx, th.Palette.Faint, 15)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ed := materialEditor(env, &t.findEditor, "Find in this file…")
-				return ed.Layout(gtx)
+				inH := gtx.Dp(unit.Dp(26))
+				inRect := image.Rect(0, 0, gtx.Constraints.Max.X, inH)
+				ui.RRect(gtx, th.Palette.Bg, inRect, gtx.Dp(5))
+				bc := th.Palette.Border
+				if gtx.Focused(&t.findEditor) {
+					bc = th.Palette.Accent
+				}
+				ui.Border(gtx, bc, inRect, gtx.Dp(5), 1)
+				return ui.CenterRow(gtx, inRect, unit.Dp(8), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {
+					ed := materialEditor(env, &t.findEditor, "Find in this file…")
+					return ed.Layout(gtx)
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, count, th.Type.Micro, th.Palette.Faint, false)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.findPrev.Clicked(gtx) {
 					t.prevFind(env.Host)
 				}
-				return t.findButton(gtx, env, &t.findPrev, "↑")
+				return env.UI.IconButton(gtx, &t.findPrev, "↑", "Previous match", 24, false)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.findNext.Clicked(gtx) {
 					t.activateFind(env.Host)
 				}
-				return t.findButton(gtx, env, &t.findNext, "↓")
+				return env.UI.IconButton(gtx, &t.findNext, "↓", "Next match", 24, false)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.findClose.Clicked(gtx) {
 					t.closeFind(gtx)
 				}
-				return t.findButton(gtx, env, &t.findClose, "×")
+				return env.UI.IconButton(gtx, &t.findClose, "×", "Close find", 24, false)
 			}),
 		)
-	})
-}
-
-func (t *Tool) findButton(gtx layout.Context, env tool.Env, c *widget.Clickable, label string) layout.Dimensions {
-	th := env.Theme
-	sz := gtx.Dp(unit.Dp(24))
-	gtx.Constraints = layout.Exact(image.Pt(sz, sz))
-	rect := image.Rectangle{Max: image.Pt(sz, sz)}
-	if c.Hovered() {
-		ui.RRect(gtx, th.Palette.PanelRaised, rect, gtx.Dp(5))
-	}
-	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return env.UI.Label(gtx, label, unit.Sp(14), th.Palette.Muted, false)
-		})
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Size()}
 	})
 }
 

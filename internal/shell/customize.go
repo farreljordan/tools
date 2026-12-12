@@ -139,70 +139,67 @@ func (a *App) customizeOverlay(gtx layout.Context) {
 	}
 	listRect := image.Rect(6, head+6, w-6, h-gtx.Dp(unit.Dp(42)))
 	shellRectLayout(gtx, listRect, func(gtx layout.Context) layout.Dimensions {
-		var list layout.List
-		return list.Layout(gtx, len(a.order), func(gtx layout.Context, i int) layout.Dimensions {
+		rowH := gtx.Dp(unit.Dp(40))
+		for i := range a.order {
 			id := a.order[i]
 			t, ok := a.reg.Get(id)
 			if !ok {
-				return layout.Dimensions{}
+				continue
 			}
-			rowH := gtx.Dp(unit.Dp(40))
-			rect := image.Rect(0, 0, gtx.Constraints.Max.X, rowH)
-			if i == a.customizeSel {
-				ui.RRect(gtx, th.Palette.Selection, rect, gtx.Dp(6))
-			}
-			for a.custRow[i].Clicked(gtx) {
-				a.customizeSel = i
-				a.toggleHidden(id)
-			}
-			for a.custUp[i].Clicked(gtx) {
-				a.moveTool(i, -1)
-			}
-			for a.custDown[i].Clicked(gtx) {
-				a.moveTool(i, 1)
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return a.custRow[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.Y = rowH
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									sz := gtx.Dp(16)
-									box := image.Rect(0, 0, sz, sz)
-									ui.RRect(gtx, th.Palette.PanelRaised, box, gtx.Dp(3))
-									ui.Border(gtx, th.Palette.Border, box, gtx.Dp(3), 1)
-									if !a.hidden[id] {
-										ui.Fill(gtx, th.Palette.Accent, box.Inset(3))
-									}
-									return layout.Dimensions{Size: box.Size()}
-								}),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									c := th.Palette.Fg
-									if a.hidden[id] {
-										c = th.Palette.Faint
-									}
-									return a.ui.Label(gtx, t.Name(), th.Type.Body, c, false)
-								}),
-							)
+			rowRect := image.Rect(0, i*rowH, listRect.Dx(), (i+1)*rowH)
+			shellRectLayout(gtx, rowRect, func(gtx layout.Context) layout.Dimensions {
+				if i == a.customizeSel {
+					ui.RRect(gtx, th.Palette.Selection, image.Rectangle{Max: rowRect.Size()}, gtx.Dp(6))
+				}
+				for a.custRow[i].Clicked(gtx) {
+					a.customizeSel = i
+					a.toggleHidden(id)
+				}
+				for a.custUp[i].Clicked(gtx) {
+					a.moveTool(i, -1)
+				}
+				for a.custDown[i].Clicked(gtx) {
+					a.moveTool(i, 1)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return a.custRow[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return ui.CenterRow(gtx, image.Rectangle{Max: rowRect.Size()}, unit.Dp(10), unit.Dp(4), func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										sz := gtx.Dp(16)
+										box := image.Rect(0, 0, sz, sz)
+										ui.RRect(gtx, th.Palette.PanelRaised, box, gtx.Dp(3))
+										ui.Border(gtx, th.Palette.Border, box, gtx.Dp(3), 1)
+										if !a.hidden[id] {
+											ui.Fill(gtx, th.Palette.Accent, box.Inset(3))
+										}
+										return layout.Dimensions{Size: box.Size()}
+									}),
+									layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										c := th.Palette.Fg
+										if a.hidden[id] {
+											c = th.Palette.Faint
+										}
+										return a.ui.Label(gtx, t.Name(), th.Type.Body, c, false)
+									}),
+								)
+							})
 						})
-						semantic.ClassOp(semantic.CheckBox).Add(gtx.Ops)
-						semantic.LabelOp(t.Name()).Add(gtx.Ops)
-						semantic.SelectedOp(!a.hidden[id]).Add(gtx.Ops)
-						return d
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.custSmall(gtx, &a.custUp[i], "↑", "Move up")
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.custSmall(gtx, &a.custDown[i], "↓", "Move down")
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-			)
-		})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.custSmall(gtx, &a.custUp[i], "▲", "Move up")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return a.custSmall(gtx, &a.custDown[i], "▼", "Move down")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+				)
+			})
+		}
+		return layout.Dimensions{Size: listRect.Size()}
 	})
 	foot := image.Rect(0, h-gtx.Dp(unit.Dp(42)), w, h)
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(foot.Min.X, foot.Min.Y, foot.Max.X, foot.Min.Y+1))

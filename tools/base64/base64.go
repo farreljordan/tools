@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
@@ -43,6 +44,13 @@ type Tool struct {
 	imageClick  widget.Clickable
 	host        tool.Host
 
+	rightTab    int
+	rightTabs   [2]widget.Clickable
+	panelClicks []widget.Clickable
+	rightList   layout.List
+	note        string
+	noteAt      time.Time
+
 	urlSafe bool
 	wrap    bool
 	dataURI bool
@@ -68,6 +76,7 @@ func New() tool.Tool {
 	t.output.InputHint = key.HintText
 	t.imgEditor.SingleLine = true
 	t.imgEditor.Submit = true
+	t.rightList.Axis = layout.Vertical
 	return t
 }
 
@@ -89,48 +98,59 @@ func (t *Tool) View(env tool.Env) layout.Widget {
 func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	t.host = env.Host
 	t.keys(gtx, env)
+	if env.Active && !t.imgBar && !gtx.Focused(&t.input) && !gtx.Focused(&t.output) {
+		gtx.Execute(key.FocusCmd{Tag: &t.input})
+	}
 	th := env.Theme
 	ui.Fill(gtx, th.Palette.Bg, image.Rectangle{Max: gtx.Constraints.Max})
-	barH := gtx.Dp(unit.Dp(52))
+	barH := gtx.Dp(unit.Dp(48))
 	t.toolbar(gtx, env, image.Rect(0, 0, gtx.Constraints.Max.X, barH))
 	y := barH
 	if t.imgBar {
-		imgH := gtx.Dp(unit.Dp(50))
-		func() {
-			defer clip.Rect(image.Rect(0, y, gtx.Constraints.Max.X, y+imgH)).Push(gtx.Ops).Pop()
-			off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-			defer off.Pop()
-			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, imgH))
-			t.imageBar(gtx, env, gtx.Constraints.Max)
-		}()
+		imgH := gtx.Dp(unit.Dp(52))
+		env.UI.PromptBar(gtx, image.Rect(0, y, gtx.Constraints.Max.X, y+imgH), "Image", "Path to PNG/JPEG/GIF…", t.imgErr, "↵ load   esc cancel", &t.imgEditor)
 		y += imgH
 	}
 	body := image.Rect(0, y, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
-	if body.Dy() > 0 {
-		outer := body.Inset(gtx.Dp(unit.Dp(12)))
-		gap := gtx.Dp(unit.Dp(12))
-		half := outer.Min.X + (outer.Dx()-gap)/2
-		left := image.Rect(outer.Min.X, outer.Min.Y, half, outer.Max.Y)
-		right := image.Rect(half+gap, outer.Min.Y, outer.Max.X, outer.Max.Y)
-		pane := func(gtx layout.Context, r image.Rectangle, w layout.Widget) layout.Dimensions {
-			ui.RRect(gtx, th.Palette.Panel, r, gtx.Dp(8))
-			ui.Border(gtx, th.Palette.Border, r, gtx.Dp(8), 1)
-			inner := r.Inset(gtx.Dp(unit.Dp(4)))
-			defer clip.Rect(inner).Push(gtx.Ops).Pop()
-			off := op.Offset(inner.Min).Push(gtx.Ops)
-			defer off.Pop()
-			gtx.Constraints = layout.Exact(inner.Size())
-			return w(gtx)
-		}
-		pane(gtx, left, func(gtx layout.Context) layout.Dimensions {
-			t.pane(gtx, env, "INPUT", &t.input, fmt.Sprintf("%d chars", t.input.Len()), true)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		pane(gtx, right, func(gtx layout.Context) layout.Dimensions {
-			t.pane(gtx, env, "OUTPUT", &t.output, fmt.Sprintf("%d chars", t.output.Len()), false)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
+	if body.Dy() <= 0 {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
+	outer := body.Inset(gtx.Dp(unit.Dp(12)))
+	gap := gtx.Dp(unit.Dp(10))
+	rightW := gtx.Dp(unit.Dp(232))
+	if outer.Dx() < gtx.Dp(unit.Dp(640)) {
+		rightW = gtx.Dp(unit.Dp(200))
+	}
+	panesW := outer.Dx() - rightW - gap*2
+	if panesW < gtx.Dp(unit.Dp(260)) {
+		panesW = gtx.Dp(unit.Dp(260))
+	}
+	paneW := panesW / 2
+	left := image.Rect(outer.Min.X, outer.Min.Y, outer.Min.X+paneW, outer.Max.Y)
+	right := image.Rect(left.Max.X+gap, outer.Min.Y, left.Max.X+gap+paneW, outer.Max.Y)
+	panel := image.Rect(right.Max.X+gap, outer.Min.Y, outer.Max.X, outer.Max.Y)
+	card := func(gtx layout.Context, r image.Rectangle, w layout.Widget) layout.Dimensions {
+		ui.RRect(gtx, th.Palette.Panel, r, gtx.Dp(8))
+		ui.Border(gtx, th.Palette.Border, r, gtx.Dp(8), 1)
+		inner := r.Inset(gtx.Dp(unit.Dp(2)))
+		defer clip.Rect(inner).Push(gtx.Ops).Pop()
+		off := op.Offset(inner.Min).Push(gtx.Ops)
+		defer off.Pop()
+		gtx.Constraints = layout.Constraints{Max: inner.Size()}
+		return w(gtx)
+	}
+	card(gtx, left, func(gtx layout.Context) layout.Dimensions {
+		t.pane(gtx, env, "INPUT", &t.input, fmt.Sprintf("%d chars", t.input.Len()), false)
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	})
+	card(gtx, right, func(gtx layout.Context) layout.Dimensions {
+		t.pane(gtx, env, "OUTPUT", &t.output, fmt.Sprintf("%d chars", t.output.Len()), false)
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	})
+	card(gtx, panel, func(gtx layout.Context) layout.Dimensions {
+		t.rightPanel(gtx, env)
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	})
 	return layout.Dimensions{Size: gtx.Constraints.Max}
 }
 
@@ -138,81 +158,47 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	th := env.Theme
 	ui.Fill(gtx, th.Palette.Bg, rect)
 	ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
-	defer clip.Rect(rect).Push(gtx.Ops).Pop()
-	layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = rect.Dy()
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(unit.Dp(7))}.Layout(gtx,
+	ui.CenterRow(gtx, rect, unit.Dp(14), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(unit.Dp(6))}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, "Base64", th.Type.Medium, th.Palette.Fg, false)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				mode := "text"
+				if t.img != nil {
+					mode = "image"
+				}
+				return env.UI.Label(gtx, mode, th.Type.Micro, th.Palette.Faint, false)
+			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if t.note != "" && time.Since(t.noteAt) < 2*time.Second {
+					return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, t.note, th.Type.Micro, th.Palette.Success, false)
+					})
+				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.urlClick.Clicked(gtx) {
-					t.urlSafe = !t.urlSafe
-				}
-				return t.toggle(gtx, env, &t.urlClick, "URL-safe", t.urlSafe)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.wrapClick.Clicked(gtx) {
-					t.wrap = !t.wrap
-				}
-				return t.toggle(gtx, env, &t.wrapClick, "Wrap", t.wrap)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.dataClick.Clicked(gtx) {
-					t.dataURI = !t.dataURI
-				}
-				return t.toggle(gtx, env, &t.dataClick, "Data URI", t.dataURI)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.imageClick.Clicked(gtx) {
 					t.imgBar = true
 					t.imgFocus = true
-					t.host = env.Host
 					if t.host != nil {
 						t.host.CaptureKeyboard(true)
 					}
 				}
-				return t.button(gtx, env, &t.imageClick, "Image…", false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.encodeClick.Clicked(gtx) {
-					t.encode()
-				}
-				return t.button(gtx, env, &t.encodeClick, "Encode", true)
+				return env.UI.Button(gtx, &t.imageClick, ui.ButtonStyle{Label: "Open image", Shortcut: "Ctrl+I"})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				for t.decodeClick.Clicked(gtx) {
 					t.decode()
 				}
-				return t.button(gtx, env, &t.decodeClick, "Decode", false)
+				return env.UI.Button(gtx, &t.decodeClick, ui.ButtonStyle{Label: "Decode", Variant: ui.BtnSecondary})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.copyClick.Clicked(gtx) {
-					t.copy(gtx)
+				for t.encodeClick.Clicked(gtx) {
+					t.encode()
 				}
-				return t.button(gtx, env, &t.copyClick, "Copy", false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.swapClick.Clicked(gtx) {
-					t.swap()
-				}
-				return t.button(gtx, env, &t.swapClick, "Swap", false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for t.clearClick.Clicked(gtx) {
-					t.input.SetText("")
-					t.output.SetText("")
-					t.err = ""
-					t.imageData = nil
-					t.imageName = ""
-					t.img = nil
-					t.imgOp = paint.ImageOp{}
-				}
-				return t.button(gtx, env, &t.clearClick, "Clear", false)
+				return env.UI.Button(gtx, &t.encodeClick, ui.ButtonStyle{Label: "Encode", Shortcut: "Ctrl+E", Variant: ui.BtnPrimary})
 			}),
 		)
 	})
@@ -356,6 +342,8 @@ func (t *Tool) keys(gtx layout.Context, env tool.Env) {
 	}
 }
 
+func imageOpZero() paint.ImageOp { return paint.ImageOp{} }
+
 func (t *Tool) encode() {
 	var raw []byte
 	mime := "text/plain;charset=utf-8"
@@ -379,6 +367,8 @@ func (t *Tool) encode() {
 	}
 	t.output.SetText(out)
 	t.err = ""
+	t.note = fmt.Sprintf("Encoded %d bytes", len(raw))
+	t.noteAt = time.Now()
 }
 
 func (t *Tool) decode() {
@@ -418,6 +408,7 @@ func (t *Tool) decode() {
 			t.imageData = out
 			t.imageMime = mime
 			t.imageName = fmt.Sprintf("Decoded %s · %d bytes", mime, len(out))
+			t.rightTab = 0
 			t.output.SetText("")
 			t.err = ""
 			return
@@ -436,6 +427,8 @@ func (t *Tool) copy(gtx layout.Context) {
 		return
 	}
 	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
+	t.note = fmt.Sprintf("Copied %d chars", len(s))
+	t.noteAt = time.Now()
 }
 
 func (t *Tool) swap() {
@@ -576,6 +569,7 @@ func (t *Tool) tryLoadImage(gtx layout.Context) {
 	t.imgBar = false
 	t.imgFocus = false
 	t.imgErr = ""
+	t.rightTab = 0
 	t.input.SetText("")
 	gtx.Execute(key.FocusCmd{})
 	if t.host != nil {

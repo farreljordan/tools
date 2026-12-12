@@ -145,6 +145,11 @@ type Tool struct {
 	copyNote  string
 	copyAt    time.Time
 
+	rightTab    int
+	rightTabs   [3]widget.Clickable
+	rightList   layout.List
+	panelClicks []widget.Clickable
+
 	detailW     int
 	detailDrag  bool
 	detailDragX int
@@ -163,6 +168,7 @@ func New(initial ...string) *Tool {
 	t.saveFolder.Submit = true
 	t.saveFolder.SetText("Inbox")
 	t.libList.Axis = layout.Vertical
+	t.rightList.Axis = layout.Vertical
 	t.rawEditor.ReadOnly = true
 	t.rawEditor.SingleLine = false
 	t.editEditor.SingleLine = false
