@@ -889,10 +889,15 @@ func (r *Renderer) MoreButton(gtx layout.Context, c *widget.Clickable, label str
 		case c.Hovered():
 			bg, fg = th.Palette.PanelRaised, th.Palette.Fg
 		}
-		Box(gtx, rect, gtx.Dp(th.RadiusSmall), bg, color.NRGBA{})
+		border := color.NRGBA{}
+		if !active && !c.Hovered() {
+			border = th.Palette.BorderSoft
+		}
+		Box(gtx, rect, gtx.Dp(th.RadiusSmall), bg, border)
 		CenterBox(gtx, rect.Size(), func(gtx layout.Context) layout.Dimensions {
 			return Dots(gtx, fg)
 		})
+		r.Tooltip(gtx, c, rect, label)
 		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
 		semantic.LabelOp(label).Add(gtx.Ops)
 		semantic.SelectedOp(active).Add(gtx.Ops)
