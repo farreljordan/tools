@@ -21,6 +21,7 @@ type Settings struct {
 	ToolOrder      []string `json:"tool_order,omitempty"`
 	ToolHidden     []string `json:"tool_hidden,omitempty"`
 	DetailWidth    int      `json:"detail_width,omitempty"`
+	FontScale      int      `json:"font_scale,omitempty"`
 }
 
 func path() (string, error) {

@@ -36,14 +36,65 @@ keycap badges, segmented controls, toggle rows, action rows, prompt bars and cen
 layout regions. JSON has a right-side `Inspect / Actions / File` panel; Base64 has
 `Options / Actions`. Both fit the 840×560 minimum window and have light/dark themes.
 
-## Run
+## Run and build
+
+Go 1.24+ is required. Run the build target on the OS you use; cross-compiling is
+not promised.
+
+### macOS (Apple Silicon or Intel)
+
+```sh
+xcode-select --install     # Gio uses Metal/Objective-C on macOS
+go run .                   # development
+make build                 # bin/tools
+```
+
+### Windows
+
+Install Go, then from PowerShell or Git Bash:
+
+```powershell
+go run .
+make build                 # bin\tools.exe (if make is installed)
+# or without make:
+go build -trimpath -o bin\tools.exe .
+```
+
+The Windows build uses Direct3D 11 through Gio and does not need a C compiler.
+
+### Linux development
+
+Gio needs the X11/EGL/Wayland development headers. Then:
 
 ```sh
 go run .
-go test ./...
+make test
 ```
 
-macOS/Windows: build on each OS with the normal Gio prerequisites. Linux dev needs X11/EGL/Wayland headers.
+### Make targets
+
+```text
+make run      go run .
+make build    build bin/tools on the current OS
+make test     go test ./...
+make fmt      gofmt -w .
+make vet      go vet ./...
+make clean    remove bin/
+make windows  native Windows build (fails on other hosts)
+make macos    native macOS build (fails on other hosts)
+make gates    Linux/Xvfb measurement scripts
+```
+
+### Text size
+
+Use the `Aa` button in the sidebar footer, or:
+
+- `Ctrl/Cmd +` / `Ctrl/Cmd =` — larger
+- `Ctrl/Cmd -` — smaller
+- `Ctrl/Cmd 0` — reset to 100%
+
+Values from 90% to 125% are persisted in the app settings. The layout is
+verified at 840×560 and at 1600×1000.
 
 ## Add/remove a tool
 

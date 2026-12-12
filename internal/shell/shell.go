@@ -59,6 +59,8 @@ type App struct {
 	hidden        map[string]bool
 	railCollapsed bool
 	railWidth     int
+	fontScale     float64
+	fontClick     widget.Clickable
 	railDrag      bool
 	railDragX     int
 	railDragW     int
@@ -137,6 +139,7 @@ func newApp(reg *tool.Registry) *App {
 		debug:      os.Getenv("TOOLS_METRICS") != "",
 		hidden:     map[string]bool{},
 		railWidth:  200,
+		fontScale:  1,
 	}
 	p, perr := prefs.Load()
 	if perr == nil {
@@ -151,6 +154,9 @@ func newApp(reg *tool.Registry) *App {
 			a.hidden[id] = true
 		}
 		a.order = append([]string(nil), p.ToolOrder...)
+		if p.FontScale >= 80 && p.FontScale <= 180 {
+			a.fontScale = float64(p.FontScale) / 100
+		}
 	} else {
 		slog.Warn("settings: using defaults", "err", perr)
 	}
@@ -272,6 +278,7 @@ func (a *App) savePrefs() {
 	p.Theme = a.mode.String()
 	p.RailWidth = a.railWidth
 	p.RailCollapsed = a.railCollapsed
+	p.FontScale = int(a.fontScale*100 + 0.5)
 	p.ToolOrder = append([]string(nil), a.order...)
 	p.ToolHidden = p.ToolHidden[:0]
 	for id := range a.hidden {
@@ -299,6 +306,18 @@ func (a *App) tool() tool.Tool {
 	return a.reg.Tools()[0]
 }
 
+func (a *App) setFontScale(v float64) {
+	if v < 0.8 {
+		v = 0.8
+	}
+	if v > 1.25 {
+		v = 1.25
+	}
+	a.fontScale = v
+	a.savePrefs()
+	a.Invalidate()
+}
+
 func (a *App) toggleTheme() {
 	if a.mode == theme.Dark {
 		a.mode = theme.Light
@@ -312,6 +331,8 @@ func (a *App) toggleTheme() {
 }
 
 func (a *App) layout(gtx layout.Context) {
+	gtx.Metric.PxPerSp = float32(float64(gtx.Metric.PxPerSp) * a.fontScale)
+	gtx.Metric.PxPerDp = float32(float64(gtx.Metric.PxPerDp) * a.fontScale)
 	event.Op(gtx.Ops, &a.railTag)
 	a.handleRailDrag(gtx)
 	a.handleKeys(gtx)
@@ -636,6 +657,13 @@ func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
 		a.customizeOpen = true
 		a.customizeSel = 0
 	}
+	for a.fontClick.Clicked(gtx) {
+		next := a.fontScale + 0.05
+		if next > 1.21 {
+			next = 0.9
+		}
+		a.setFontScale(next)
+	}
 	if a.railCollapsed {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -646,6 +674,18 @@ func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
 					})
 					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
 					semantic.LabelOp(label + " mode").Add(gtx.Ops)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(34), gtx.Dp(26)))
+				return a.fontClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return a.ui.Label(gtx, "Aa", unit.Sp(10), a.th.Palette.Muted, false)
+					})
+					semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+					semantic.LabelOp("Text size").Add(gtx.Ops)
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				})
 			}),
@@ -686,6 +726,23 @@ func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: r.Size()}
 			})
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.fontClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(54), gtx.Dp(28)))
+				if a.fontClick.Hovered() {
+					ui.RRect(gtx, a.th.Palette.PanelRaised, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(5))
+				}
+				layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					pct := int(a.fontScale*100 + 0.5)
+					return a.ui.Label(gtx, fmt.Sprintf("Aa %d%%", pct), unit.Sp(10), a.th.Palette.Muted, false)
+				})
+				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+				semantic.LabelOp("Text size").Add(gtx.Ops)
+				semantic.DescriptionOp("Cycle text size; Ctrl/Cmd plus and minus adjust it").Add(gtx.Ops)
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return a.ui.IconButton(gtx, &a.customizeClick, "⋯", "Customize sidebar", 28, false)
 		}),
@@ -761,6 +818,10 @@ func (a *App) handleKeys(gtx layout.Context) {
 	filters := []event.Filter{
 		key.Filter{Name: "K", Required: key.ModShortcut, Optional: key.ModShift},
 		key.Filter{Name: "L", Required: key.ModShortcut | key.ModShift},
+		key.Filter{Name: "=", Required: key.ModShortcut, Optional: key.ModShift},
+		key.Filter{Name: "+", Required: key.ModShortcut, Optional: key.ModShift},
+		key.Filter{Name: "-", Required: key.ModShortcut, Optional: key.ModShift},
+		key.Filter{Name: "0", Required: key.ModShortcut},
 	}
 	if !a.captured || a.search.open {
 		filters = append(filters,
@@ -801,6 +862,12 @@ func (a *App) handleKeys(gtx layout.Context) {
 			}
 		case e.Name == "L" && e.Modifiers.Contain(key.ModShortcut|key.ModShift):
 			a.toggleTheme()
+		case (e.Name == "=" || e.Name == "+") && e.Modifiers.Contain(key.ModShortcut):
+			a.setFontScale(a.fontScale + 0.1)
+		case e.Name == "-" && e.Modifiers.Contain(key.ModShortcut):
+			a.setFontScale(a.fontScale - 0.1)
+		case e.Name == "0" && e.Modifiers.Contain(key.ModShortcut):
+			a.setFontScale(1)
 		case e.Name == key.NameEscape:
 			if a.search.open {
 				a.closeSearch(gtx)
