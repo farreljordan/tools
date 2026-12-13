@@ -71,6 +71,27 @@ func (t *Tool) loadRawBuffer(d *Document) {
 	t.lastSnapAt = time.Now()
 }
 
+// setDiffView opens the git-review diff of the current document against its
+// saved/pasted base. It applies pending Raw edits first so the diff reflects
+// exactly what a Copy would produce.
+func (t *Tool) setDiffView(gtx layout.Context) {
+	d := t.Active()
+	if d == nil {
+		return
+	}
+	if t.rawView && t.editDirty && !t.commitRaw() {
+		return
+	}
+	t.rawView = false
+	t.editing = false
+	t.diffView = true
+	gtx.Execute(key.FocusCmd{})
+	if t.host != nil {
+		t.host.CaptureKeyboard(false)
+	}
+	t.invalidate()
+}
+
 // setRawView switches between the folded Tree and the Raw text view.
 func (t *Tool) setRawView(gtx layout.Context, raw bool) {
 	d := t.Active()
@@ -81,13 +102,14 @@ func (t *Tool) setRawView(gtx layout.Context, raw bool) {
 		t.setNotice("Raw view is limited to 32MB; this file stays in Tree view.", true)
 		return
 	}
-	if raw == t.rawView {
+	if raw == t.rawView && !t.diffView {
 		return
 	}
 	if !raw && !t.commitRaw() {
 		return
 	}
 	t.rawView = raw
+	t.diffView = false
 	if raw {
 		if t.rawDocID != d.ID {
 			t.rawEscaped = false
@@ -362,6 +384,7 @@ func (t *Tool) saveAction(gtx layout.Context) {
 			return
 		}
 		d.modified = false
+		d.base = nil
 		t.notifySaved("Saved to " + filepath.Base(d.diskPath))
 	default:
 		t.startSave(gtx)

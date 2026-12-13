@@ -127,6 +127,8 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	if body.Dy() > 0 {
 		rectLayout(gtx, main, func(gtx layout.Context) layout.Dimensions {
 			switch {
+			case t.diffView:
+				t.diffPane(gtx, env, d)
 			case t.rawView:
 				if t.rawDocID != d.ID {
 					t.loadRawBuffer(d)
@@ -423,6 +425,9 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 	for t.rawClick.Clicked(gtx) {
 		t.setRawView(gtx, true)
 	}
+	for t.btn("tb.diff").Clicked(gtx) {
+		t.setDiffView(gtx)
+	}
 	for t.editClick.Clicked(gtx) {
 		if t.rawView {
 			t.toggleEditing(gtx)
@@ -468,7 +473,7 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 	}
 
 	compact := true
-	viewSegs := []ui.Segment{{Label: "Tree", Click: &t.treeClick}, {Label: "Raw", Click: &t.rawClick}}
+	viewSegs := []ui.Segment{{Label: "Tree", Click: &t.treeClick}, {Label: "Raw", Click: &t.rawClick}, {Label: "Diff", Click: t.btn("tb.diff")}}
 	editSt := ui.ButtonStyle{Label: "Edit", Compact: compact, Active: t.rawView && t.editing, Icon: ui.IconEdit}
 	if t.rawView && t.editing {
 		editSt.Label = "Editing"
@@ -490,6 +495,8 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 	activeView := 0
 	if t.rawView {
 		activeView = 1
+	} else if t.diffView {
+		activeView = 2
 	}
 	left := []ui.ToolbarItem{
 		{Prio: 0, Width: u.SegmentedWidth(gtx, 0, viewSegs...), Draw: func(gtx layout.Context) layout.Dimensions {
@@ -844,6 +851,7 @@ func (t *Tool) handleCommandKeys(gtx layout.Context) {
 	filters := []event.Filter{
 		key.Filter{Name: "1", Required: sc},
 		key.Filter{Name: "2", Required: sc},
+		key.Filter{Name: "3", Required: sc},
 		key.Filter{Name: "E", Required: sc},
 		key.Filter{Name: "S", Required: sc, Optional: key.ModShift},
 		key.Filter{Name: "F", Required: sc},
@@ -897,6 +905,8 @@ func (t *Tool) handleCommandKeys(gtx layout.Context) {
 			t.setRawView(gtx, false)
 		case e.Name == "2":
 			t.setRawView(gtx, true)
+		case e.Name == "3":
+			t.setDiffView(gtx)
 		case e.Name == "E" && shift:
 			t.escapeInPlace(gtx)
 		case e.Name == "E":

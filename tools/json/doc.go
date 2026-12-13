@@ -53,6 +53,10 @@ type Document struct {
 	// turn it off again at the right step.
 	escapedView bool
 	escapeAt    int
+	// base is the clean snapshot for Diff: nil until the first edit, then a
+	// copy of the bytes as they were before the first unsaved change. Saving
+	// clears it again.
+	base []byte
 	// diskPath is the user's own file when the document was opened from disk;
 	// Save writes back there instead of asking for a Library folder.
 	diskPath string
@@ -175,6 +179,16 @@ func (d *Document) Err() error {
 }
 
 func (d *Document) EscapedSource() []byte { return d.escapedSource }
+
+// Base returns the bytes the document had at its last clean point (open,
+// paste or save). Before any edit it equals the current bytes, so Diff shows
+// nothing until something changes.
+func (d *Document) Base() []byte {
+	if d.base != nil {
+		return d.base
+	}
+	return d.data
+}
 
 // SetFocus records the single path child to show for a container. Search jumps
 // use it to avoid indexing millions of preceding siblings.

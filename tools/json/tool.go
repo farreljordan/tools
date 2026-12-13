@@ -109,6 +109,9 @@ type Tool struct {
 	hasPendingLibToggle bool
 
 	rawView         bool
+	diffView        bool
+	diffEscaped     bool
+	diffList        widget.List
 	rawEscaped      bool
 	escapedSrc      bool
 	rawDocID        uint64
@@ -235,6 +238,8 @@ func New(initial ...string) *Tool {
 	t.pathEd.Submit = true
 	t.libList.Axis = layout.Vertical
 	t.rightList.Axis = layout.Vertical
+	t.diffList.Axis = layout.Vertical
+	t.diffEscaped = true
 	t.menuList.Axis = layout.Vertical
 	t.rawArea.Editor.SingleLine = false
 	// Search keeps focus in the find field; the match must still show.

@@ -446,3 +446,50 @@ func TestHighlightStateUpdatesAndClears(t *testing.T) {
 		t.Fatalf("stale highlight after edit: query=%q match=%v", tl.hlQuery, tl.matchSel)
 	}
 }
+
+func TestDiffAgainstBase(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":1}`)
+	d := tl.Active()
+	if got := string(d.Base()); got != `{"a":1}` {
+		t.Fatalf("base before edit = %q", got)
+	}
+	kids, _, _ := d.EnsureChildren(d.Root(), 10)
+	tl.dirty = true
+	tl.rebuild()
+	tl.selRow = tl.rowIndex(kids[0].Start)
+	tl.valueEd.SetText("2")
+	tl.applyValueEdit(layout.Context{})
+	tl.closeRetired()
+	d = tl.Active()
+	if got := string(d.Base()); got != `{"a":1}` {
+		t.Fatalf("base after edit = %q", got)
+	}
+	if got := string(d.Data()); got != `{"a":2}` {
+		t.Fatalf("current after edit = %q", got)
+	}
+	// Escaped mode diffs the exact Copy output.
+	tl.diffEscaped = true
+	a, b := tl.diffBeforeAfter(d)
+	if string(a) != `"{\"a\":1}"` || string(b) != `"{\"a\":2}"` {
+		t.Fatalf("escaped diff sides: %q vs %q", a, b)
+	}
+	lines := unifiedDiff(a, b)
+	var added, removed int
+	for _, l := range lines {
+		if l.kind == diffAdd {
+			added++
+		}
+		if l.kind == diffDel {
+			removed++
+		}
+	}
+	if added != 1 || removed != 1 {
+		t.Fatalf("escaped diff +%d -%d, want +1 -1", added, removed)
+	}
+	// JSON mode is a readable line diff.
+	tl.diffEscaped = false
+	ja, jb := tl.diffBeforeAfter(d)
+	if !strings.Contains(string(ja), `"a": 1`) || !strings.Contains(string(jb), `"a": 2`) {
+		t.Fatalf("pretty diff sides: %q vs %q", ja, jb)
+	}
+}

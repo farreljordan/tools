@@ -78,6 +78,7 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	run("a.tree", func() { t.setRawView(gtx, false) })
 	run("a.raw", func() { t.setRawView(gtx, true) })
+	run("a.diff", func() { t.setDiffView(gtx) })
 	run("a.edit", func() {
 		if t.rawView {
 			t.toggleEditing(gtx)
@@ -118,8 +119,9 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 		editLabel = "Stop editing"
 	}
 	view := []ui.GridItem{
-		{Click: t.btn("a.tree"), Label: "Tree", Shortcut: ui.Key("1"), Active: !t.rawView},
+		{Click: t.btn("a.tree"), Label: "Tree", Shortcut: ui.Key("1"), Active: !t.rawView && !t.diffView},
 		{Click: t.btn("a.raw"), Label: "Raw", Shortcut: ui.Key("2"), Active: t.rawView},
+		{Click: t.btn("a.diff"), Label: "Diff", Shortcut: ui.Key("3"), Active: t.diffView},
 		{Click: t.btn("a.edit"), Label: editLabel, Shortcut: ui.Key("E"), Active: t.rawView && t.editing},
 		{Click: t.btn("a.find"), Label: "Find", Shortcut: ui.Key("F")},
 	}

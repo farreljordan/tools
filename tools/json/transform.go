@@ -93,6 +93,10 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	nd.history = old.history
 	nd.future = old.future
 	nd.escapedView, nd.escapeAt = old.escapedView, old.escapeAt
+	nd.base = old.base
+	if nd.base == nil {
+		nd.base = append([]byte(nil), old.Data()...)
+	}
 	if record {
 		nd.future = nil
 	}
