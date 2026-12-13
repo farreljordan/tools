@@ -9,36 +9,40 @@ keyboard focus, global search and toasts; each tool is a small module behind
 
 ![JSON tree view](docs/screenshot-json.png)
 
-## Build and run
+## Build
 
-Go 1.24+ is required. Build on the OS you use. Each block below is the full
-non-Make command for that OS — click the copy button on the block and paste it.
+Go 1.24+ is required. Build on the OS you use. Each block is one command —
+click the copy button on the block and paste it.
 
 ### macOS
 
 ```sh
-xcode-select --install
 go build -trimpath -o bin/tools .
-go run .
 ```
 
 ### Windows (PowerShell)
 
 ```powershell
 go build -trimpath -ldflags="-H windowsgui" -o bin\tools.exe .
-go run .
 ```
 
 `-H windowsgui` is required; without it Windows attaches a console window to the
-app. `go run .` still shows the development console — the built `.exe` is the
-double-click target.
+app.
 
 ### Linux
 
 ```sh
 go build -trimpath -o bin/tools .
+```
+
+## Run
+
+```sh
 go run .
 ```
+
+That works on every OS. On Windows, `go run .` still shows the development
+console — the built `.exe` is the double-click target.
 
 ### Using Make (optional)
 
