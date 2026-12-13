@@ -80,7 +80,7 @@ func (t *Tool) refresh() {
 		return
 	}
 	t.cacheA, t.cacheB = a, b
-	t.lines = textdiff.Unified(a, b)
+	t.lines = textdiff.UnifiedInline(a, b)
 	t.diffList.Position = layout.Position{}
 }
 
@@ -188,46 +188,139 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env, rect image.Rectangle) 
 func (t *Tool) diffRow(gtx layout.Context, env tool.Env, l textdiff.Line, width int) layout.Dimensions {
 	th := env.Theme
 	gutter := gtx.Dp(unit.Dp(30))
-	bg := color.NRGBA{}
-	mark := th.Palette.Faint
+	bodyW := width - gutter
+
+	var segs []textdiff.Seg
+	kind := textdiff.Context
 	switch l.Kind {
 	case textdiff.Delete:
-		bg, mark = th.Palette.ErrorSoft, th.Palette.Error
+		kind = textdiff.Delete
+		segs = l.Del
 	case textdiff.Insert:
-		bg, mark = th.Palette.SuccessSoft, th.Palette.Success
+		kind = textdiff.Insert
+		segs = l.Ins
+	default:
+		segs = []textdiff.Seg{{Text: l.Text}}
 	}
+	// Fallback when the line had no inline pairing.
+	if l.Kind != textdiff.Context && len(segs) == 0 {
+		segs = []textdiff.Seg{{Text: l.Text, Changed: true}}
+	}
+	rows := t.wrapSegs(gtx, env, segs, bodyW)
+	if len(rows) == 0 {
+		rows = [][]rseg{{{text: " "}}}
+	}
+	lineH := gtx.Dp(unit.Dp(19))
+	rowH := lineH * len(rows)
+
 	glyph := " "
-	if l.Kind == textdiff.Delete {
+	switch l.Kind {
+	case textdiff.Delete:
 		glyph = "−"
-	} else if l.Kind == textdiff.Insert {
+	case textdiff.Insert:
 		glyph = "+"
 	}
-	text := l.Text
-	if text == "" {
-		text = " "
-	}
-	bodyW := width - gutter
-	meas := op.Record(gtx.Ops)
-	cgtx := gtx
-	cgtx.Constraints = layout.Constraints{Max: image.Pt(bodyW, 1<<24)}
-	bd := env.UI.LabelMax(cgtx, text, th.Type.Code, th.Palette.Fg, true, 0)
-	call := meas.Stop()
-	rowH := max(bd.Size.Y, gtx.Dp(unit.Dp(18))) + gtx.Dp(unit.Dp(2))
-	if bg.A != 0 {
-		ui.Fill(gtx, bg, image.Rect(0, 0, width, rowH))
+	mark := th.Palette.Faint
+	if l.Kind == textdiff.Delete {
+		mark = th.Palette.Error
+	} else if l.Kind == textdiff.Insert {
+		mark = th.Palette.Success
 	}
 	rectLayout(gtx, image.Rect(0, 0, gutter, rowH), func(gtx layout.Context) layout.Dimensions {
 		return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
 			return env.UI.Label(gtx, glyph, th.Type.Code, mark, true)
 		})
 	})
-	rectLayout(gtx, image.Rect(gutter, 0, width, rowH), func(gtx layout.Context) layout.Dimensions {
-		cgtx := gtx
-		cgtx.Constraints = layout.Constraints{Max: image.Pt(bodyW, rowH)}
-		call.Add(gtx.Ops)
+	body := image.Rect(gutter, 0, width, rowH)
+	rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
+		for ri, row := range rows {
+			y := ri * lineH
+			x := 0
+			for _, seg := range row {
+				w := seg.w
+				// Background for changed text and for whole removed/added lines.
+				bg := color.NRGBA{}
+				switch {
+				case seg.changed && kind == textdiff.Delete:
+					bg = th.Palette.ErrorSoft
+				case seg.changed && kind == textdiff.Insert:
+					bg = th.Palette.SuccessSoft
+				}
+				if bg.A != 0 {
+					ui.Fill(gtx, bg, image.Rect(x, y+1, x+w, y+lineH-1))
+				}
+				fg := th.Palette.Fg
+				if seg.changed {
+					if kind == textdiff.Delete {
+						fg = th.Palette.Error
+					} else if kind == textdiff.Insert {
+						fg = th.Palette.Success
+					}
+				}
+				if seg.text != "" {
+					off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+					cgtx := gtx
+					cgtx.Constraints = layout.Constraints{Max: image.Pt(w, lineH)}
+					env.UI.Label(cgtx, seg.text, th.Type.Code, fg, true)
+					off.Pop()
+				}
+				x += w
+			}
+		}
 		return layout.Dimensions{Size: image.Pt(bodyW, rowH)}
 	})
 	return layout.Dimensions{Size: image.Pt(width, rowH)}
+}
+
+type rseg struct {
+	text    string
+	changed bool
+	w       int
+}
+
+// wrapSegs splits aligned segments into rows that fit bodyW, on rune
+// boundaries, so per-character changes are visible even on long lines.
+func (t *Tool) wrapSegs(gtx layout.Context, env tool.Env, segs []textdiff.Seg, bodyW int) [][]rseg {
+	th := env.Theme
+	charW := env.UI.Measure(gtx, "0", th.Type.Code, true).X
+	if charW <= 0 {
+		charW = gtx.Dp(unit.Dp(8))
+	}
+	var rows [][]rseg
+	cur := 0
+	var row []rseg
+	flush := func() {
+		if len(row) > 0 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	for _, seg := range segs {
+		rs := []rune(seg.Text)
+		for len(rs) > 0 {
+			avail := (bodyW - cur) / charW
+			if avail <= 0 {
+				flush()
+				cur = 0
+				continue
+			}
+			n := len(rs)
+			if n > avail {
+				n = avail
+			}
+			chunk := string(rs[:n])
+			rs = rs[n:]
+			w := n * charW
+			row = append(row, rseg{chunk, seg.Changed, w})
+			cur += w
+			if cur >= bodyW {
+				flush()
+				cur = 0
+			}
+		}
+	}
+	flush()
+	return rows
 }
 
 func (t *Tool) toolbar(gtx layout.Context, env tool.Env, rect image.Rectangle) {

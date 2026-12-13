@@ -27,3 +27,39 @@ func TestUnifiedIdentical(t *testing.T) {
 		t.Fatalf("identical diff = %+v", got)
 	}
 }
+
+func TestInlineSegs(t *testing.T) {
+	del, ins := InlineSegs("abcde", "vwxyz")
+	// No shared characters: all five differ.
+	var d, i int
+	for _, s := range del {
+		if s.Changed {
+			d += len(s.Text)
+		}
+	}
+	for _, s := range ins {
+		if s.Changed {
+			i += len(s.Text)
+		}
+	}
+	if d != 5 || i != 5 {
+		t.Fatalf("changed del=%d ins=%d, want 5/5", d, i)
+	}
+}
+
+func TestUnifiedInlinePairs(t *testing.T) {
+	lines := UnifiedInline("a\nhello world", "a\nhello there")
+	// One delete line and one insert line carry inline segments.
+	var del, ins bool
+	for _, l := range lines {
+		if l.Kind == Delete && len(l.Del) > 0 {
+			del = true
+		}
+		if l.Kind == Insert && len(l.Ins) > 0 {
+			ins = true
+		}
+	}
+	if !del || !ins {
+		t.Fatalf("inline pair missing: %+v", lines)
+	}
+}

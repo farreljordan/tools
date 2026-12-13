@@ -148,7 +148,9 @@ decoded image preview is shown in the input pane.
 
 Compare two texts side by side: type or paste into **A** and **B** and a
 unified, git-review style diff (red `−` removed, green `+` added) updates live.
-*Swap*, *Clear*, *Line numbers*, and *Copy diff* are on the toolbar.
+Changed lines are highlighted per character, so a single-line string shows
+exactly which characters changed. *Swap*, *Clear*, *Line numbers*, and *Copy
+diff* are on the toolbar.
 
 ## Settings and text size
 
