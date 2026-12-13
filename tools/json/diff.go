@@ -7,7 +7,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
-	"github.com/farreljordan/tools/internal/diffview"
 	"github.com/farreljordan/tools/internal/textdiff"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
@@ -78,6 +77,7 @@ func (t *Tool) computeDiff() []textdiff.Line {
 		lines = textdiff.UnifiedInline(string(a), string(b))
 	}
 	t.diffCache = diffCache{serial: serial, revision: revision, escaped: t.diffEscaped, limited: limited, lines: lines, valid: true}
+	t.diffPanel.Invalidate()
 	return lines
 }
 
@@ -129,6 +129,6 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env) {
 		return
 	}
 	rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
-		return diffview.Layout(gtx, env.UI, th, &t.diffList, lines, body.Dx())
+		return t.diffPanel.Layout(gtx, env.UI, th, &t.diffList, lines, body.Dx())
 	})
 }

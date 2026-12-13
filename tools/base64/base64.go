@@ -19,6 +19,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -71,8 +72,10 @@ type Tool struct {
 func New() tool.Tool {
 	t := &Tool{urlSafe: true, rightOpen: true, panelW: 260, state: "Ready", stateLvl: ui.LevelInfo}
 	t.in.Editor.InputHint = key.HintText
+	t.in.Editor.WrapPolicy = text.WrapGraphemes
 	t.out.Editor.ReadOnly = true
 	t.out.Editor.InputHint = key.HintText
+	t.out.Editor.WrapPolicy = text.WrapGraphemes
 	t.imgEditor.SingleLine = true
 	t.imgEditor.Submit = true
 	t.rightList.Axis = layout.Vertical

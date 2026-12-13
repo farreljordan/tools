@@ -424,20 +424,30 @@ func (c *CodeArea) visibleLines() (first, last, span, total int) {
 // visibly lags the cursor.
 func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Rectangle) {
 	starts := c.LineStarts()
-	firstLine, lastLine, span, total := c.visibleLines()
-	if total == 0 || span == 0 || track.Dy() < gtx.Dp(unit.Dp(24)) {
+	firstLine, lastLine, lineSpan, total := c.visibleLines()
+	firstRune, lastRune, n := c.Visible()
+	if n == 0 || total == 0 || track.Dy() < gtx.Dp(unit.Dp(24)) {
 		c.sbDragging = false
 		return
 	}
-	if firstLine == 0 && lastLine >= total-1 {
+	if firstRune == 0 && lastRune >= n-1 {
 		c.sbDragging = false
 		return
+	}
+	// Line-based geometry is the readable unit for normal files. A minified
+	// document (or one very long wrapped line) has almost no source lines, so
+	// fall back to runes: otherwise the scrollbar is hidden even though the
+	// wrapped text spans many screens.
+	useRunes := total <= 1 || (firstLine == 0 && lastLine >= total-1)
+	units, firstUnit, span := total, firstLine, lineSpan
+	if useRunes {
+		units, firstUnit, span = n, firstRune, lastRune-firstRune+1
 	}
 	h := track.Dy()
-	thumbH := max(h*span/total, gtx.Dp(unit.Dp(28)))
+	thumbH := max(h*span/units, gtx.Dp(unit.Dp(28)))
 	thumbY := track.Min.Y
-	if scrollable := total - span; scrollable > 0 {
-		thumbY += (h - thumbH) * firstLine / scrollable
+	if scrollable := units - span; scrollable > 0 {
+		thumbY += (h - thumbH) * firstUnit / scrollable
 	}
 	if thumbY+thumbH > track.Max.Y {
 		thumbY = track.Max.Y - thumbH
@@ -446,17 +456,20 @@ func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Re
 	scrollTo := func(thumbTop int) {
 		frac := float64(thumbTop-track.Min.Y) / float64(max(h-thumbH, 1))
 		frac = math.Max(0, math.Min(1, frac))
-		scrollable := max(total-span, 1)
+		scrollable := max(units-span, 1)
 		target := int(math.Round(frac * float64(scrollable)))
-		target = min(max(target, 0), max(total-span, 0))
-		caretLine := target
-		if target > firstLine {
-			// Moving down: put the caret on the bottom visible line so the
+		target = min(max(target, 0), max(units-span, 0))
+		caret := target
+		if target > firstUnit {
+			// Moving down: put the caret on the bottom visible unit so the
 			// view's top lands near target.
-			caretLine = min(target+span-1, total-1)
+			caret = min(target+span-1, units-1)
 		}
-		caret := starts[caretLine]
-		c.Editor.SetCaret(caret, caret)
+		if useRunes {
+			c.Editor.SetCaret(caret, caret)
+		} else {
+			c.Editor.SetCaret(starts[caret], starts[caret])
+		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	for {

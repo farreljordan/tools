@@ -13,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -34,10 +35,13 @@ type Tool struct {
 	cacheA, cacheB string
 	lines          []textdiff.Line
 	diffList       widget.List
+	diffView       diffview.View
 }
 
 func New() *Tool {
 	t := &Tool{}
+	t.a.Editor.WrapPolicy = text.WrapGraphemes
+	t.b.Editor.WrapPolicy = text.WrapGraphemes
 	t.a.TextChanged()
 	t.b.TextChanged()
 	return t
@@ -81,6 +85,7 @@ func (t *Tool) refresh() {
 	}
 	t.cacheA, t.cacheB = a, b
 	t.lines = textdiff.UnifiedInline(a, b)
+	t.diffView.Invalidate()
 	t.diffList.Position = layout.Position{}
 }
 
@@ -185,7 +190,7 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env, rect image.Rectangle) 
 		return
 	}
 	rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
-		return diffview.Layout(gtx, env.UI, th, &t.diffList, t.lines, body.Dx())
+		return t.diffView.Layout(gtx, env.UI, th, &t.diffList, t.lines, body.Dx())
 	})
 }
 

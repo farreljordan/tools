@@ -14,6 +14,7 @@ import (
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
 
 	"github.com/farreljordan/tools/internal/theme"
@@ -93,6 +94,53 @@ func absInt(n int) int {
 		return -n
 	}
 	return n
+}
+
+// TestScrollbarOneLongLine guards minified documents: one wrapped source line
+// still needs a visible, draggable scrollbar.
+func TestScrollbarOneLongLine(t *testing.T) {
+	const scale = 1.25
+	size := image.Pt(900, 700)
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Constraints: layout.Exact(size),
+		Now:         time.Now(),
+		Locale:      system.Locale{Language: "en", Direction: system.LTR},
+		Source:      router.Source(),
+	}
+	r := New(theme.Get(theme.Dark))
+	ca := &CodeArea{}
+	ca.Editor.WrapPolicy = text.WrapGraphemes
+	ca.SetText(strings.Repeat("x", 5000))
+	frame := func() {
+		ops.Reset()
+		r.CodeArea(gtx, ca, CodeAreaStyle{LineNumbers: true})
+		router.Frame(&ops)
+	}
+	for i := 0; i < 3; i++ {
+		frame()
+	}
+	if first, _, n := ca.Visible(); first != 0 || n != 5000 {
+		t.Fatalf("initial visible = %d..%d", first, n)
+	}
+	first0, last0, n0 := ca.Visible()
+	t.Logf("before: visible %d..%d of %d", first0, last0, n0)
+	sbW := gtx.Dp(unit.Dp(12))
+	track := image.Rect(size.X-sbW, gtx.Dp(unit.Dp(4)), size.X, size.Y-gtx.Dp(unit.Dp(4)))
+	pos := f32.Pt(float32(track.Max.X-6), float32(track.Min.Y+track.Dy()*4/5))
+	router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+	router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+	router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+	for i := 0; i < 4; i++ {
+		frame()
+	}
+	if first, _, _ := ca.Visible(); first == 0 {
+		f, l, nn := ca.Visible()
+		t.Fatalf("scrollbar did not scroll the one-line document (visible %d..%d of %d)", f, l, nn)
+	}
 }
 
 // TestCodeAreaIndent covers Tab/Shift+Tab block indentation and the indent

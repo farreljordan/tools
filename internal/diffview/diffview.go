@@ -20,54 +20,122 @@ import (
 	"github.com/farreljordan/tools/internal/ui"
 )
 
+// View caches the wrapped visual rows. Long lines are split into one list row
+// per visual line, so the list's scrollbar can reach the whole diff instead of
+// treating a 40KB minified document as one giant, unscrollable item.
+type View struct {
+	rows         []visualRow
+	width, charW int
+	valid        bool
+}
+
+type visualRow struct {
+	kind   textdiff.Kind
+	lineNo int
+	segs   []rseg
+	first  bool
+}
+
+// Invalidate forces the next Layout to rebuild the wrapped rows. Callers call
+// it when the diff lines change.
+func (v *View) Invalidate() { v.valid = false }
+
 // Layout draws lines in list. width is the full row width including the
 // gutter. Only the caller decides which lines to show (context and hunks);
 // this package never filters them.
-func Layout(gtx layout.Context, r *ui.Renderer, th *theme.Theme, list *widget.List, lines []textdiff.Line, width int) layout.Dimensions {
-	// Measure the monospace advance once per frame, not once per visible row;
-	// dragging a splitter re-lays out the diff continuously.
+func (v *View) Layout(gtx layout.Context, r *ui.Renderer, th *theme.Theme, list *widget.List, lines []textdiff.Line, width int) layout.Dimensions {
 	charW := r.Measure(gtx, "0", th.Type.Code, true).X
 	if charW <= 0 {
 		charW = gtx.Dp(unit.Dp(8))
 	}
-	nums := make([]int, len(lines))
-	oldNo, newNo := 0, 0
-	for i, l := range lines {
-		switch l.Kind {
-		case textdiff.Delete:
-			oldNo++
-			nums[i] = oldNo
-		case textdiff.Insert:
-			newNo++
-			nums[i] = newNo
-		default:
-			oldNo++
-			newNo++
-			nums[i] = newNo
-		}
+	if !v.valid || v.width != width || v.charW != charW {
+		v.build(gtx, th, lines, width, charW)
+		v.width, v.charW, v.valid = width, charW, true
 	}
-	return r.List(gtx, list, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-		return row(gtx, r, th, lines[i], nums[i], width, charW)
+	return r.List(gtx, list, len(v.rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return drawRow(gtx, r, th, v.rows[i], width)
 	})
 }
 
-// Row draws one diff line. Delete/Insert lines are tinted end to end and their
-// changed characters get a stronger tint, so a one-character edit is visible
-// without losing the line-level red/green cue.
-func Row(gtx layout.Context, r *ui.Renderer, th *theme.Theme, l textdiff.Line, width int) layout.Dimensions {
-	charW := r.Measure(gtx, "0", th.Type.Code, true).X
-	if charW <= 0 {
-		charW = gtx.Dp(unit.Dp(8))
+func (v *View) build(gtx layout.Context, th *theme.Theme, lines []textdiff.Line, width, charW int) {
+	numW := gtx.Dp(unit.Dp(34))
+	markW := gtx.Dp(unit.Dp(18))
+	bodyW := max(width-numW-markW, 1)
+	v.rows = v.rows[:0]
+	oldNo, newNo := 0, 0
+	for _, l := range lines {
+		lineNo := newNo
+		switch l.Kind {
+		case textdiff.Delete:
+			oldNo++
+			lineNo = oldNo
+		case textdiff.Insert:
+			newNo++
+			lineNo = newNo
+		default:
+			oldNo++
+			newNo++
+			lineNo = newNo
+		}
+		segs := lineSegments(l)
+		wrapped := wrapSegs(gtx, segs, bodyW, charW)
+		if len(wrapped) == 0 {
+			wrapped = [][]rseg{{{text: " "}}}
+		}
+		for i, row := range wrapped {
+			v.rows = append(v.rows, visualRow{kind: l.Kind, lineNo: lineNo, segs: row, first: i == 0})
+		}
 	}
-	return row(gtx, r, th, l, 0, width, charW)
 }
 
-func row(gtx layout.Context, r *ui.Renderer, th *theme.Theme, l textdiff.Line, lineNo, width, charW int) layout.Dimensions {
+func drawRow(gtx layout.Context, r *ui.Renderer, th *theme.Theme, row visualRow, width int) layout.Dimensions {
 	numW := gtx.Dp(unit.Dp(34))
 	markW := gtx.Dp(unit.Dp(18))
 	gutter := numW + markW
-	bodyW := max(width-gutter, 1)
+	lineH := gtx.Dp(unit.Dp(19))
+	bg, mark, glyph := lineStyle(th, row.kind)
+	if bg.A != 0 {
+		ui.Fill(gtx, bg, image.Rect(0, 0, width, lineH))
+	}
+	// The line number and +/- marker are only on the first visual row of a
+	// logical line; continuation rows stay blank in the gutter.
+	if row.first {
+		rectLayout(gtx, image.Rect(0, 0, numW, lineH), func(gtx layout.Context) layout.Dimensions {
+			if row.lineNo <= 0 {
+				return layout.Dimensions{Size: image.Pt(numW, lineH)}
+			}
+			return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
+				return r.Label(gtx, strconv.Itoa(row.lineNo), th.Type.Micro, th.Palette.Faint, true)
+			})
+		})
+		rectLayout(gtx, image.Rect(numW, 0, gutter, lineH), func(gtx layout.Context) layout.Dimensions {
+			return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
+				return r.Label(gtx, glyph, th.Type.Code, mark, true)
+			})
+		})
+	}
+	x := 0
+	for _, seg := range row.segs {
+		if seg.changed && bg.A != 0 {
+			ui.Fill(gtx, ui.Mix(bg, mark, 0.22), image.Rect(x, 0, x+seg.w, lineH))
+		}
+		fg := th.Palette.Fg
+		if seg.changed {
+			fg = mark
+		}
+		if seg.text != "" {
+			off := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+			cgtx := gtx
+			cgtx.Constraints = layout.Constraints{Max: image.Pt(max(seg.w, 1), lineH)}
+			r.Label(cgtx, seg.text, th.Type.Code, fg, true)
+			off.Pop()
+		}
+		x += seg.w
+	}
+	return layout.Dimensions{Size: image.Pt(width, lineH)}
+}
 
+func lineSegments(l textdiff.Line) []textdiff.Seg {
 	var segs []textdiff.Seg
 	switch l.Kind {
 	case textdiff.Delete:
@@ -82,60 +150,7 @@ func row(gtx layout.Context, r *ui.Renderer, th *theme.Theme, l textdiff.Line, l
 	if l.Kind != textdiff.Context && len(segs) == 0 {
 		segs = []textdiff.Seg{{Text: l.Text, Changed: true}}
 	}
-	rows := wrapSegs(gtx, segs, bodyW, charW)
-	if len(rows) == 0 {
-		rows = [][]rseg{{{text: " "}}}
-	}
-	lineH := gtx.Dp(unit.Dp(19))
-	rowH := lineH * len(rows)
-
-	bg, mark, glyph := lineStyle(th, l.Kind)
-	if bg.A != 0 {
-		ui.Fill(gtx, bg, image.Rect(0, 0, width, rowH))
-	}
-	// Line number, then the +/- marker. Keeping them separate makes the
-	// number easy to scan while the marker still reads like a unified diff.
-	rectLayout(gtx, image.Rect(0, 0, numW, lineH), func(gtx layout.Context) layout.Dimensions {
-		if lineNo <= 0 {
-			return layout.Dimensions{Size: image.Pt(numW, lineH)}
-		}
-		return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
-			return r.Label(gtx, strconv.Itoa(lineNo), th.Type.Micro, th.Palette.Faint, true)
-		})
-	})
-	rectLayout(gtx, image.Rect(numW, 0, gutter, lineH), func(gtx layout.Context) layout.Dimensions {
-		return ui.AlignV(gtx, true, func(gtx layout.Context) layout.Dimensions {
-			return r.Label(gtx, glyph, th.Type.Code, mark, true)
-		})
-	})
-	rectLayout(gtx, image.Rect(gutter, 0, width, rowH), func(gtx layout.Context) layout.Dimensions {
-		for ri, row := range rows {
-			y := ri * lineH
-			x := 0
-			for _, seg := range row {
-				w := seg.w
-				if seg.changed && bg.A != 0 {
-					// Stronger tint over the line tint: the character is the
-					// thing that actually changed.
-					ui.Fill(gtx, ui.Mix(bg, mark, 0.22), image.Rect(x, y, x+w, y+lineH))
-				}
-				fg := th.Palette.Fg
-				if seg.changed {
-					fg = mark
-				}
-				if seg.text != "" {
-					off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-					cgtx := gtx
-					cgtx.Constraints = layout.Constraints{Max: image.Pt(max(w, 1), lineH)}
-					r.Label(cgtx, seg.text, th.Type.Code, fg, true)
-					off.Pop()
-				}
-				x += w
-			}
-		}
-		return layout.Dimensions{Size: image.Pt(bodyW, rowH)}
-	})
-	return layout.Dimensions{Size: image.Pt(width, rowH)}
+	return segs
 }
 
 func lineStyle(th *theme.Theme, kind textdiff.Kind) (bg, mark color.NRGBA, glyph string) {

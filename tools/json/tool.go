@@ -14,8 +14,10 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/text"
 	"gioui.org/widget"
 
+	"github.com/farreljordan/tools/internal/diffview"
 	"github.com/farreljordan/tools/internal/filepick"
 	"github.com/farreljordan/tools/internal/prefs"
 	"github.com/farreljordan/tools/internal/tool"
@@ -112,6 +114,7 @@ type Tool struct {
 	diffView    bool
 	diffEscaped bool
 	diffList    widget.List
+	diffPanel   diffview.View
 	// The diff cache is keyed by the current base/current bytes and the
 	// JSON/escaped toggle so dragging a splitter never re-runs the O(n*m)
 	// diff on every frame.
@@ -247,6 +250,7 @@ func New(initial ...string) *Tool {
 	t.diffList.Axis = layout.Vertical
 	t.menuList.Axis = layout.Vertical
 	t.rawArea.Editor.SingleLine = false
+	t.rawArea.Editor.WrapPolicy = text.WrapGraphemes
 	// Search keeps focus in the find field; the match must still show.
 	t.rawArea.Editor.PaintSelectionWhenUnfocused = true
 	t.rawArea.OnChange = t.rawEdited
