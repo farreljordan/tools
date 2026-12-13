@@ -92,7 +92,10 @@ error text are also written to the app log.
 
 ### Views and layout
 
-- **Tree | Raw** are separate views. The side panel stays visible in both.
+- **Tree | Raw | Diff** are separate views. The side panel stays visible in each.
+- **Diff** shows a git-review style unified diff of the document against its
+  saved/pasted state. Toggle *JSON* (pretty-printed) or *Escaped* — the exact
+  string Copy produces — so you can trust every edit before copying it back.
 - Raw has its own **Edit / Read-only** state, so viewing never implies editing.
 - Fixed-height tab strip, toolbar, status bar and Raw strip: nothing jumps when
   a document becomes invalid. The compact invalid-JSON card and Raw strip offer
