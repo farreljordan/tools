@@ -102,7 +102,8 @@ also available from the rail footer stepper: 80%, 90%, 100%, 110%, 125%.
 
 The app writes to `<config>/tools/logs/tools.log` (or
 `TOOLS_CONFIG_DIR/logs/tools.log`). Settings → Diagnostics shows the exact path
-with *Copy path* and *Open folder*, so a broken run can be sent to an agent
+with *Copy path*, *Copy diagnostics* (OS, Go version, theme, text size, PxPerDp,
+log path) and *Open folder*, so a broken run can be sent to an agent
 without hunting through the OS. Panics, UI errors and tool notifications are
 recorded there.
 

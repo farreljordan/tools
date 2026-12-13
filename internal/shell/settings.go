@@ -5,6 +5,7 @@ import (
 	"image"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 
 	"gioui.org/io/clipboard"
@@ -261,6 +262,7 @@ func (a *App) logsSection(gtx layout.Context) layout.Dimensions {
 	p := th.Palette
 	logPath := logging.Path()
 	copyBtn := a.settings.btn("logs.copy")
+	diagBtn := a.settings.btn("logs.diag")
 	openBtn := a.settings.btn("logs.open")
 	for copyBtn.Clicked(gtx) {
 		if logPath == "" {
@@ -269,6 +271,12 @@ func (a *App) logsSection(gtx layout.Context) layout.Dimensions {
 		}
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(logPath))})
 		a.Notify("Copied log path", ui.LevelSuccess)
+	}
+	for diagBtn.Clicked(gtx) {
+		diag := fmt.Sprintf("tools diagnostics\nOS: %s/%s\nGo: %s\nTheme: %s\nText: %d%%\nPxPerDp: %.3f\nLog: %s\n",
+			runtime.GOOS, runtime.GOARCH, runtime.Version(), a.mode, int(math.Round(a.fontScale*100)), a.lastPxPerDp, logPath)
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(diag))})
+		a.Notify("Copied diagnostics", ui.LevelSuccess)
 	}
 	for openBtn.Clicked(gtx) {
 		if err := logging.Reveal(); err != nil {
@@ -282,6 +290,9 @@ func (a *App) logsSection(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Gap: gtx.Dp(6)}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return a.ui.Button(gtx, copyBtn, ui.ButtonStyle{Label: "Copy path", Compact: true})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return a.ui.Button(gtx, diagBtn, ui.ButtonStyle{Label: "Copy diagnostics", Compact: true})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return a.ui.Button(gtx, openBtn, ui.ButtonStyle{Label: "Open folder", Compact: true, Variant: ui.BtnSecondary})

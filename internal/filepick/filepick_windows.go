@@ -21,8 +21,8 @@ func command(title string, f Filter) (*exec.Cmd, error) {
 		initial = "[Environment]::GetFolderPath('MyPictures')"
 	}
 	script := "Add-Type -AssemblyName System.Windows.Forms;" +
-		"Add-Type @'\nusing System.Runtime.InteropServices;\npublic class DpiHelper { [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); }\n'@;" +
-		"[DpiHelper]::SetProcessDPIAware() | Out-Null;" +
+		"Add-Type @'\nusing System;\nusing System.Runtime.InteropServices;\npublic class DpiHelper {\n  [DllImport(\"user32.dll\")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);\n  [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();\n  public static void Enable() { try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch { SetProcessDPIAware(); } }\n}\n'@;" +
+		"[DpiHelper]::Enable() | Out-Null;" +
 		"[System.Windows.Forms.Application]::EnableVisualStyles();" +
 		"$d = New-Object System.Windows.Forms.OpenFileDialog;" +
 		"$d.Title = " + ps(title) + ";" +

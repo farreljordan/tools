@@ -60,6 +60,7 @@ type App struct {
 	railCollapsed bool
 	railWidth     int
 	fontScale     float64
+	lastPxPerDp   float32
 	fontClick     widget.Clickable
 	fontDown      widget.Clickable
 	fontUp        widget.Clickable
@@ -350,6 +351,7 @@ func (a *App) toggleTheme() {
 func (a *App) layout(gtx layout.Context) {
 	gtx.Metric.PxPerSp = float32(float64(gtx.Metric.PxPerSp) * a.fontScale)
 	gtx.Metric.PxPerDp = float32(float64(gtx.Metric.PxPerDp) * a.fontScale)
+	a.lastPxPerDp = gtx.Metric.PxPerDp
 	if !a.railCollapsed {
 		w, changed, ended := a.railSplit.Update(gtx, a.railWidth, +1)
 		if changed {

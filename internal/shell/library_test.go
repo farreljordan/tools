@@ -101,4 +101,8 @@ func TestSettingsExposeLogPath(t *testing.T) {
 	if !strings.Contains(d.clip, "tools.log") {
 		t.Fatalf("Copy path did not copy the log file: %q", d.clip)
 	}
+	d.click("Copy diagnostics")
+	if !strings.Contains(d.clip, "PxPerDp") || !strings.Contains(d.clip, "Go:") {
+		t.Fatalf("Copy diagnostics is incomplete: %q", d.clip)
+	}
 }
