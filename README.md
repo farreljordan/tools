@@ -9,6 +9,54 @@ keyboard focus, global search and toasts; each tool is a small module behind
 
 ![JSON tree view](docs/screenshot-json.png)
 
+## Build and run
+
+Go 1.24+ is required. Build on the OS you use. Each block below is the full
+non-Make command for that OS — click the copy button on the block and paste it.
+
+### macOS
+
+```sh
+xcode-select --install
+go build -trimpath -o bin/tools .
+go run .
+```
+
+### Windows (PowerShell)
+
+```powershell
+go build -trimpath -ldflags="-H windowsgui" -o bin\tools.exe .
+go run .
+```
+
+`-H windowsgui` is required; without it Windows attaches a console window to the
+app. `go run .` still shows the development console — the built `.exe` is the
+double-click target.
+
+### Linux
+
+```sh
+go build -trimpath -o bin/tools .
+go run .
+```
+
+### Using Make (optional)
+
+`make` just wraps the same commands:
+
+```text
+make run      go run .
+make build    build bin/tools on the current OS
+make test     go test ./...
+make fmt      gofmt -w .
+make vet      go vet ./...
+make clean    remove bin/
+make windows  native Windows build (fails on other hosts)
+make macos    native macOS build (fails on other hosts)
+make gates    Linux/Xvfb measurement scripts
+make shots    headless workflow + screenshots (TOOLS_SHOTS=docs/shots)
+```
+
 ## JSON
 
 ### Workflow
@@ -113,56 +161,6 @@ updates then write lines such as
 `input where=splitter.drag x=… pxPerDp=… splitter="Resize panel"` and
 `highlight view=raw query=… selection=…` to the log. Reproduce at 100%, 125%
 and 150%, then send the log: it shows the exact pointer scale the app received.
-
-## Build and run
-
-Go 1.24+ is required. Build on the OS you use; cross-compiling is only promised
-for the Windows binary.
-
-### macOS
-
-```sh
-xcode-select --install     # Gio uses Metal/Objective-C on macOS
-go run .
-make build                 # bin/tools
-```
-
-### Windows
-
-```powershell
-go run .
-make build                 # bin\tools.exe, no console window
-# without make:
-go build -trimpath -ldflags="-H windowsgui" -o bin\tools.exe .
-```
-
-`-H windowsgui` is required; without it Windows attaches a console window to the
-app. `go run .` still shows the development console — the built `.exe` is the
-double-click target.
-
-### Linux development
-
-Gio needs X11/EGL/Wayland development headers.
-
-```sh
-go run .
-make test
-```
-
-### Make targets
-
-```text
-make run      go run .
-make build    build bin/tools on the current OS
-make test     go test ./...
-make fmt      gofmt -w .
-make vet      go vet ./...
-make clean    remove bin/
-make windows  native Windows build (fails on other hosts)
-make macos    native macOS build (fails on other hosts)
-make gates    Linux/Xvfb measurement scripts
-make shots    headless workflow + screenshots (TOOLS_SHOTS=docs/shots)
-```
 
 ## Layout of the code
 
