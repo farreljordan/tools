@@ -22,6 +22,7 @@ type Settings struct {
 	ToolHidden     []string `json:"tool_hidden,omitempty"`
 	DetailWidth    int      `json:"detail_width,omitempty"`
 	FontScale      int      `json:"font_scale,omitempty"`
+	IndentWidth    int      `json:"indent_width,omitempty"`
 	JSONView       string   `json:"json_view,omitempty"`
 	JSONEditable   bool     `json:"json_editable,omitempty"`
 	// JSONHideLineNumbers is stored inverted so line numbers default to on.

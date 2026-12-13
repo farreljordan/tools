@@ -29,10 +29,13 @@ type Host interface {
 	Invalidate()
 	// SelectTool routes the shell to a registered tool by ID.
 	SelectTool(id string)
-	// CaptureKeyboard tells the shell to yield Escape/Tab/arrow keys to the
+	// CaptureKeyboard tells the shell to yield Escape/arrow keys to the
 	// active tool. Tools that open a text field use it so shell shortcuts do
 	// not steal typing. Cmd/Ctrl+K remains global.
 	CaptureKeyboard(on bool)
+	// CaptureTab tells the shell to yield Tab/Shift+Tab to the active tool so
+	// a text editor can indent a selection. Escape still moves focus.
+	CaptureTab(on bool)
 	// OpenSearch opens the shell-owned global search palette.
 	OpenSearch()
 	// Notify shows a short toast in the bottom-right corner. It auto-dismisses,

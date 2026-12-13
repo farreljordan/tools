@@ -71,6 +71,19 @@ func (t *Tool) loadRawBuffer(d *Document) {
 	t.lastSnapAt = time.Now()
 }
 
+// rawEdited refreshes the Raw state after the editor text changes. It is used
+// by both ChangeEvents and programmatic indent/outdent (which cannot produce a
+// ChangeEvent).
+func (t *Tool) rawEdited() {
+	text := t.rawArea.Editor.Text()
+	t.editDirty = text != t.editOriginal
+	t.pushSnapshot()
+	if len(text) <= 512<<10 {
+		t.editErr = validate([]byte(text))
+	}
+	t.invalidate()
+}
+
 // setDiffView opens the git-review diff of the current document against its
 // saved/pasted base. It applies pending Raw edits first so the diff reflects
 // exactly what a Copy would produce.
@@ -385,6 +398,7 @@ func (t *Tool) saveAction(gtx layout.Context) {
 		}
 		d.modified = false
 		d.base = nil
+		d.Touch()
 		t.notifySaved("Saved to " + filepath.Base(d.diskPath))
 	default:
 		t.startSave(gtx)
@@ -560,13 +574,7 @@ func (t *Tool) handleRawKeys(gtx layout.Context) {
 			}
 			if _, ok := ev.(widget.ChangeEvent); ok {
 				t.rawArea.TextChanged()
-				text := t.rawArea.Editor.Text()
-				t.editDirty = text != t.editOriginal
-				t.pushSnapshot()
-				if len(text) <= 512<<10 {
-					t.editErr = validate([]byte(text))
-				}
-				t.invalidate()
+				t.rawEdited()
 			}
 		}
 	}

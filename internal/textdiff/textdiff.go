@@ -127,56 +127,86 @@ type Seg struct {
 }
 
 // InlineSegs aligns a (old) and b (new) rune by rune and returns the two
-// aligned sequences; Changed marks the characters that differ.
+// aligned sequences; Changed marks the characters that differ. Common prefixes
+// and suffixes are matched before the LCS so a change at the end of a line is
+// not reported at the start (e.g. aaa -> aaA changes the last a, not the first).
 func InlineSegs(a, b string) (del, ins []Seg) {
 	ar, br := []rune(a), []rune(b)
-	if len(ar)*len(br) > 4_000_000 {
-		return []Seg{{a, true}}, []Seg{{b, true}}
+	pre := 0
+	for pre < len(ar) && pre < len(br) && ar[pre] == br[pre] {
+		pre++
 	}
-	// dp LCS over runes.
-	dp := make([][]int, len(ar)+1)
-	for i := range dp {
-		dp[i] = make([]int, len(br)+1)
+	suf := 0
+	for suf < len(ar)-pre && suf < len(br)-pre && ar[len(ar)-1-suf] == br[len(br)-1-suf] {
+		suf++
 	}
-	for i := 1; i <= len(ar); i++ {
-		for j := 1; j <= len(br); j++ {
-			if ar[i-1] == br[j-1] {
-				dp[i][j] = dp[i-1][j-1] + 1
-			} else if dp[i-1][j] >= dp[i][j-1] {
-				dp[i][j] = dp[i-1][j]
-			} else {
-				dp[i][j] = dp[i][j-1]
+	midA := ar[pre : len(ar)-suf]
+	midB := br[pre : len(br)-suf]
+
+	add := func(dst *[]Seg, text string, changed bool) {
+		if text == "" {
+			return
+		}
+		if n := len(*dst); n > 0 && (*dst)[n-1].Changed == changed {
+			(*dst)[n-1].Text += text
+			return
+		}
+		*dst = append(*dst, Seg{Text: text, Changed: changed})
+	}
+	add(&del, string(ar[:pre]), false)
+	add(&ins, string(br[:pre]), false)
+
+	if len(midA)*len(midB) > 4_000_000 {
+		add(&del, string(midA), true)
+		add(&ins, string(midB), true)
+	} else {
+		// dp LCS over the middle runes.
+		dp := make([][]int, len(midA)+1)
+		for i := range dp {
+			dp[i] = make([]int, len(midB)+1)
+		}
+		for i := 1; i <= len(midA); i++ {
+			for j := 1; j <= len(midB); j++ {
+				if midA[i-1] == midB[j-1] {
+					dp[i][j] = dp[i-1][j-1] + 1
+				} else if dp[i-1][j] >= dp[i][j-1] {
+					dp[i][j] = dp[i-1][j]
+				} else {
+					dp[i][j] = dp[i][j-1]
+				}
 			}
 		}
-	}
-	type raw struct {
-		text    []rune
-		changed bool
-	}
-	var ra, rb []raw
-	i, j := len(ar), len(br)
-	for i > 0 || j > 0 {
-		switch {
-		case i > 0 && j > 0 && ar[i-1] == br[j-1]:
-			ra = append(ra, raw{[]rune{ar[i-1]}, false})
-			rb = append(rb, raw{[]rune{br[j-1]}, false})
-			i--
-			j--
-		case i > 0 && (j == 0 || dp[i-1][j] > dp[i][j-1]):
-			ra = append(ra, raw{[]rune{ar[i-1]}, true})
-			i--
-		default:
-			rb = append(rb, raw{[]rune{br[j-1]}, true})
-			j--
+		type raw struct {
+			r       rune
+			changed bool
+		}
+		var ra, rb []raw
+		i, j := len(midA), len(midB)
+		for i > 0 || j > 0 {
+			switch {
+			case i > 0 && j > 0 && midA[i-1] == midB[j-1]:
+				ra = append(ra, raw{midA[i-1], false})
+				rb = append(rb, raw{midB[j-1], false})
+				i--
+				j--
+			case i > 0 && (j == 0 || dp[i-1][j] > dp[i][j-1]):
+				ra = append(ra, raw{midA[i-1], true})
+				i--
+			default:
+				rb = append(rb, raw{midB[j-1], true})
+				j--
+			}
+		}
+		for k := len(ra) - 1; k >= 0; k-- {
+			add(&del, string(ra[k].r), ra[k].changed)
+		}
+		for k := len(rb) - 1; k >= 0; k-- {
+			add(&ins, string(rb[k].r), rb[k].changed)
 		}
 	}
-	// Reverse.
-	for k := len(ra) - 1; k >= 0; k-- {
-		del = append(del, Seg{string(ra[k].text), ra[k].changed})
-	}
-	for k := len(rb) - 1; k >= 0; k-- {
-		ins = append(ins, Seg{string(rb[k].text), rb[k].changed})
-	}
+
+	add(&del, string(ar[len(ar)-suf:]), false)
+	add(&ins, string(br[len(br)-suf:]), false)
 	return del, ins
 }
 

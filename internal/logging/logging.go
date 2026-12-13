@@ -44,7 +44,10 @@ func Init() error {
 		return err
 	}
 	file, path = f, p
-	w := io.MultiWriter(os.Stderr, f)
+	// Write the file first. A GUI-subsystem process may have no usable
+	// stderr; io.MultiWriter stops at the first failing writer, which used to
+	// leave the log empty even though the file had been opened successfully.
+	w := io.MultiWriter(f, os.Stderr)
 	log.SetOutput(w)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds | log.Lshortfile)
 	slog.SetDefault(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})))

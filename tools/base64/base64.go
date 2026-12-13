@@ -122,6 +122,9 @@ func (t *Tool) notify(msg string, l ui.Level) {
 
 func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	t.host = env.Host
+	if t.host != nil {
+		t.host.CaptureTab(env.Active && !t.imgBar)
+	}
 	t.keys(gtx)
 	if env.Active && !t.imgBar && !gtx.Focused(&t.in.Editor) && !gtx.Focused(&t.out.Editor) {
 		gtx.Execute(key.FocusCmd{Tag: &t.in.Editor})

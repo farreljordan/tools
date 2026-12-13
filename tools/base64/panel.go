@@ -59,29 +59,33 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 			for c.Clicked(gtx) {
 				*on = !*on
 			}
-			return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				if c.Hovered() {
-					pointerCursor(gtx)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Fg, false)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if hint == "" {
-									return layout.Dimensions{}
-								}
-								return env.UI.Label(gtx, hint, th.Type.Micro, th.Palette.Faint, false)
-							}),
-						)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Switch(gtx, label, *on, c.Hovered())
-					}),
-				)
+			// A little vertical breathing room between switches; without it
+			// the 22dp tracks nearly touch at 125% scaling.
+			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if c.Hovered() {
+						pointerCursor(gtx)
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Fg, false)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if hint == "" {
+										return layout.Dimensions{}
+									}
+									return env.UI.Label(gtx, hint, th.Type.Micro, th.Palette.Faint, false)
+								}),
+							)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return env.UI.Switch(gtx, label, *on, c.Hovered())
+						}),
+					)
+				})
 			})
 		}
 	}

@@ -74,6 +74,13 @@ func (a *App) shellSettings() []tool.Setting {
 		}
 	}
 	collapsed := a.railCollapsed
+	indentSizes := []int{2, 4, 8}
+	indentChoice := 1
+	for i, n := range indentSizes {
+		if ui.IndentWidth() == n {
+			indentChoice = i
+		}
+	}
 	return []tool.Setting{
 		{Label: "Theme", Hint: "Also " + ui.Key("Shift+L"), Kind: tool.SettingChoice, Options: []string{"Dark", "Light"}, Choice: themeChoice, Set: func(v int) {
 			if (v == 1) != (a.mode == theme.Light) {
@@ -82,6 +89,11 @@ func (a *App) shellSettings() []tool.Setting {
 		}},
 		{Label: "Text size", Hint: fmt.Sprintf("Now %d%% · %s and %s step by 5%%", int(math.Round(a.fontScale*100)), ui.Key("+"), ui.Key("−")), Kind: tool.SettingChoice, Options: sizeOpts, Choice: sizeChoice, Set: func(v int) {
 			a.setFontScale(sizes[v])
+		}},
+		{Label: "Indent width", Hint: "Spaces inserted by Tab, removed by Shift+Tab in text editors", Kind: tool.SettingChoice, Options: []string{"2 spaces", "4 spaces", "8 spaces"}, Choice: indentChoice, Set: func(v int) {
+			ui.SetIndentWidth(indentSizes[v])
+			a.savePrefs()
+			a.Invalidate()
 		}},
 		{Label: "Collapse sidebar", Hint: "Show only tool icons", Kind: tool.SettingToggle, On: collapsed, Set: func(v int) {
 			a.railCollapsed = v == 1

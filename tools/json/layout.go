@@ -32,13 +32,32 @@ const (
 
 func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	t.host = env.Host
+	if t.host != nil {
+		t.host.CaptureTab(env.Active && t.rawView && t.editing)
+	}
 	t.closeRetired()
 	defer clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops).Pop()
 	t.trackPointer(gtx)
 	event.Op(gtx.Ops, &t.pasteTag)
-	if w, changed, ended := t.detailSplit.Update(gtx, t.detailW, -1); changed || ended {
+	W, H := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	// Start the drag from the edge that is actually drawn. detailW can be
+	// clamped by the available width, and using the unclamped value would make
+	// the first drag jump (or appear not to move at all).
+	px := gtx.Metric.PxPerDp
+	if px <= 0 {
+		px = 1
+	}
+	panelNow := t.panelWidth(gtx, W)
+	curDp := t.detailW
+	if panelNow > 0 {
+		curDp = int(float32(panelNow)/px + 0.5)
+	}
+	minW, maxW := t.panelBounds(gtx, W)
+	t.detailSplit.Min = int(float32(minW)/px + 0.5)
+	t.detailSplit.Max = min(720, int(float32(maxW)/px+0.5))
+	if w, changed, ended := t.detailSplit.Update(gtx, curDp, -1); changed || ended {
 		if changed {
-			t.detailW = min(max(w, 200), 460)
+			t.detailW = min(max(w, 200), 720)
 		}
 		if ended {
 			if p, err := prefs.Load(); err == nil {
@@ -55,7 +74,6 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	if d != nil {
 		t.escapedSrc = d.EscapedSource() != nil
 	}
-	W, H := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
 	tabH := gtx.Dp(tabBarH)
 	rectLayout(gtx, image.Rect(0, 0, W, tabH), func(gtx layout.Context) layout.Dimensions {
 		t.tabsBar(gtx, env, image.Rect(0, 0, W, tabH))
@@ -128,7 +146,7 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 		rectLayout(gtx, main, func(gtx layout.Context) layout.Dimensions {
 			switch {
 			case t.diffView:
-				t.diffPane(gtx, env, d)
+				t.diffPane(gtx, env)
 			case t.rawView:
 				if t.rawDocID != d.ID {
 					t.loadRawBuffer(d)
@@ -180,22 +198,22 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	return layout.Dimensions{Size: gtx.Constraints.Max}
 }
 
-// panelWidth keeps the side panel the same in Tree and Raw. It shrinks before
-// it squeezes the document below a readable width, and is hidden only when
-// the user hides it.
+// panelBounds keeps both panes usable at high device scales. The panel gets at
+// most a third, and the main pane always keeps at least half the content.
+func (t *Tool) panelBounds(gtx layout.Context, W int) (minW, maxW int) {
+	minW = min(gtx.Dp(unit.Dp(204)), W/3)
+	minMain := min(gtx.Dp(unit.Dp(300)), W/2)
+	maxW = max(minW, W-minMain)
+	return minW, maxW
+}
+
 func (t *Tool) panelWidth(gtx layout.Context, W int) int {
 	if !t.rightOpen {
 		return 0
 	}
+	minW, maxW := t.panelBounds(gtx, W)
 	w := gtx.Dp(unit.Dp(t.detailW))
-	// At high device scales the dp minimums can exceed the physical width.
-	// Keep both panes usable: the panel gets at most a third, and the main
-	// pane always keeps at least half the content.
-	minW := min(gtx.Dp(unit.Dp(204)), W/3)
-	minMain := min(gtx.Dp(unit.Dp(300)), W/2)
-	maxW := max(minW, W-minMain)
-	w = min(max(w, minW), maxW)
-	return w
+	return min(max(w, minW), maxW)
 }
 
 // ---------------------------------------------------------------------------

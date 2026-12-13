@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"log/slog"
 	"strings"
 
 	"gioui.org/f32"
@@ -101,9 +100,6 @@ func (t *Tool) tree(gtx layout.Context, env tool.Env, d *Document) {
 	if t.findOpen {
 		_, _, _, q := t.findSnapshot()
 		t.treeQuery = strings.ToLower(q)
-	}
-	if ui.DebugEnabled() {
-		slog.Info("highlight", "view", "tree", "query", t.treeQuery, "rows", len(t.rows))
 	}
 	if len(t.rows) == 0 {
 		return

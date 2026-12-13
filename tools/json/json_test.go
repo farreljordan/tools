@@ -36,6 +36,7 @@ type fakeHost struct {
 func (f *fakeHost) Invalidate()             { f.frames++ }
 func (f *fakeHost) SelectTool(id string)    { f.selected = id }
 func (f *fakeHost) CaptureKeyboard(on bool) { f.captured = on }
+func (f *fakeHost) CaptureTab(bool)         {}
 func (f *fakeHost) OpenSearch()             {}
 func (f *fakeHost) Notify(msg string, _ ui.Level) {
 	f.notes = append(f.notes, msg)

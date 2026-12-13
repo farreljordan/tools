@@ -7,8 +7,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -35,7 +37,28 @@ type CodeArea struct {
 	lineStarts []int
 	linesLen   int
 	linesDirty bool
+
+	// OnChange is called after an indent/outdent changes the text
+	// programmatically, so the owning tool can mark itself dirty and validate.
+	OnChange func()
 }
+
+var indentWidth = 4
+
+// SetIndentWidth configures how many spaces Tab inserts. It is global because
+// every text editor in the app should indent the same way.
+func SetIndentWidth(n int) {
+	if n < 1 {
+		n = 1
+	}
+	if n > 16 {
+		n = 16
+	}
+	indentWidth = n
+}
+
+// IndentWidth reports the configured number of spaces per indent.
+func IndentWidth() int { return indentWidth }
 
 // CodeAreaStyle configures one CodeArea frame.
 type CodeAreaStyle struct {
@@ -112,8 +135,191 @@ func (r *Renderer) GutterWidth(gtx layout.Context, lines int) int {
 	return w + gtx.Dp(unit.Dp(20))
 }
 
+// handleIndent consumes Tab/Shift+Tab for the focused editor. The shell yields
+// Tab to tools that call Host.CaptureTab, so this runs before the editor's own
+// key handling.
+func (c *CodeArea) handleIndent(gtx layout.Context) {
+	if c.Editor.ReadOnly {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Focus: &c.Editor, Name: key.NameTab, Optional: key.ModShift})
+		if !ok {
+			break
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if c.indent(e.Modifiers.Contain(key.ModShift)) {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+}
+
+// indent adds one indent level to every selected line, or removes one with
+// outdent. With no selection it edits the current line at the caret.
+func (c *CodeArea) indent(outdent bool) bool {
+	text := c.Editor.Text()
+	start, end := c.Editor.Selection()
+	reversed := start > end
+	if reversed {
+		start, end = end, start
+	}
+	startOff, endOff := runeOffset(text, start), runeOffset(text, end)
+	width := indentWidth
+	if width < 1 {
+		width = 1
+	}
+	spaces := strings.Repeat(" ", width)
+	apply := func(newText string, newStart, newEnd int) {
+		c.Editor.SetText(newText)
+		ns := utf8.RuneCountInString(newText[:newStart])
+		ne := utf8.RuneCountInString(newText[:newEnd])
+		if reversed {
+			c.Editor.SetCaret(ne, ns)
+		} else {
+			c.Editor.SetCaret(ns, ne)
+		}
+		c.TextChanged()
+		if c.OnChange != nil {
+			c.OnChange()
+		}
+	}
+
+	if start == end {
+		if !outdent {
+			apply(text[:startOff]+spaces+text[startOff:], startOff+width, startOff+width)
+			return true
+		}
+		ls := lineStartByte(text, startOff)
+		remove := leadingIndent(text, ls, width)
+		if remove == 0 {
+			return false
+		}
+		caret := start - utf8.RuneCountInString(text[ls:ls+remove])
+		if lineStartRune := utf8.RuneCountInString(text[:ls]); caret < lineStartRune {
+			caret = lineStartRune
+		}
+		newText := text[:ls] + text[ls+remove:]
+		newCaret := runeOffset(newText, caret)
+		apply(newText, newCaret, newCaret)
+		return true
+	}
+
+	first := lineStartByte(text, startOff)
+	lastByte := endOff
+	// A selection that ends exactly at a line start does not include that new
+	// line; this matches every normal editor.
+	if lastByte > startOff && lastByte > 0 && text[lastByte-1] == '\n' {
+		lastByte--
+	}
+	lastEnd := lineEndByte(text, lastByte)
+	var starts []int
+	for pos := first; ; {
+		starts = append(starts, pos)
+		nl := strings.IndexByte(text[pos:], '\n')
+		if nl < 0 {
+			break
+		}
+		pos += nl + 1
+		if pos > lastEnd {
+			break
+		}
+	}
+	type edit struct {
+		pos, del int
+		ins      string
+	}
+	var edits []edit
+	for _, pos := range starts {
+		if outdent {
+			remove := leadingIndent(text, pos, width)
+			if remove > 0 {
+				edits = append(edits, edit{pos: pos, del: remove})
+			}
+		} else {
+			edits = append(edits, edit{pos: pos, ins: spaces})
+		}
+	}
+	if len(edits) == 0 {
+		return false
+	}
+	mapOff := func(off int) int {
+		shift := 0
+		for _, e := range edits {
+			if e.pos >= off {
+				break
+			}
+			if off < e.pos+e.del {
+				return e.pos + shift
+			}
+			shift += len(e.ins) - e.del
+		}
+		return off + shift
+	}
+	newStart, newEnd := mapOff(startOff), mapOff(endOff)
+	var b strings.Builder
+	b.Grow(len(text) + len(edits)*width)
+	last := 0
+	for _, e := range edits {
+		b.WriteString(text[last:e.pos])
+		b.WriteString(e.ins)
+		last = e.pos + e.del
+	}
+	b.WriteString(text[last:])
+	newText := b.String()
+	newStart = min(newStart, len(newText))
+	newEnd = min(newEnd, len(newText))
+	apply(newText, newStart, newEnd)
+	return true
+}
+
+func runeOffset(s string, r int) int {
+	for i := range s {
+		if r == 0 {
+			return i
+		}
+		r--
+	}
+	return len(s)
+}
+
+func lineStartByte(s string, off int) int {
+	if off > len(s) {
+		off = len(s)
+	}
+	for off > 0 && s[off-1] != '\n' {
+		off--
+	}
+	return off
+}
+
+func lineEndByte(s string, off int) int {
+	if off > len(s) {
+		off = len(s)
+	}
+	for off < len(s) && s[off] != '\n' {
+		off++
+	}
+	return off
+}
+
+// leadingIndent reports how many bytes of one indent level start at pos.
+func leadingIndent(s string, pos, width int) int {
+	n := 0
+	for n < width && pos+n < len(s) && s[pos+n] == ' ' {
+		n++
+	}
+	if n == 0 && pos < len(s) && s[pos] == '\t' {
+		return 1
+	}
+	return n
+}
+
 // CodeArea draws c filling the constraints: gutter, padded editor, scrollbar.
 func (r *Renderer) CodeArea(gtx layout.Context, c *CodeArea, st CodeAreaStyle) layout.Dimensions {
+	c.handleIndent(gtx)
 	th := r.Theme
 	size := gtx.Constraints.Max
 	body := image.Rectangle{Max: size}

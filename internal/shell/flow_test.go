@@ -287,6 +287,52 @@ func TestSearchHighlightAndFoldAll(t *testing.T) {
 	}
 }
 
+// TestJSONDiffAfterRawEdit is the regression for the Windows crash on the
+// Diff view: a Raw edit replaces the memory-mapped document, and the diff
+// cache must not keep slices into the old mapping.
+// TestTabIndentsInDiff guards the shell/tool Tab handoff: the Diff tool marks
+// Tab as belonging to its editor, so CodeArea indents instead of the shell
+// moving focus to the rail.
+func TestTabIndentsInDiff(t *testing.T) {
+	runtime.LockOSThread()
+	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
+	d := newDriver(t, 1200, 800, theme.Dark, 1, t.TempDir(), "tabdiff")
+	d.click("Diff")
+	d.selectAllAndType("abc")
+	d.key(key.NameHome, 0)
+	d.key(key.NameTab, 0)
+	d.click("Copy diff")
+	if !strings.Contains(d.clip, "-     abc") {
+		t.Fatalf("Tab did not indent in Diff: %q", d.clip)
+	}
+}
+
+func TestJSONDiffAfterRawEdit(t *testing.T) {
+	runtime.LockOSThread()
+	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
+	d := newDriver(t, 1400, 900, theme.Dark, 1, t.TempDir(), "jsondiff")
+	d.clip = `{"id":1,"name":"old","note":"keep"}`
+	d.click("Paste from clipboard")
+	d.click("Raw")
+	d.click("Edit")
+	d.selectAllAndType("{\n  \"id\": 1,\n  \"name\": \"new\",\n  \"note\": \"keep\"\n}")
+	d.key("3", key.ModShortcut) // JSON Diff view
+	d.settle()
+	if !d.hasLabel("Tree") || !d.hasLabel("Raw") {
+		t.Fatalf("JSON view did not render: %s", d.labels())
+	}
+	selectedDiff := false
+	for _, n := range d.nodes() {
+		if n.Desc.Label == "Diff" && n.Desc.Selected {
+			selectedDiff = true
+		}
+	}
+	if !selectedDiff {
+		t.Fatalf("Diff view is not selected: %s", d.labels())
+	}
+	d.shot("diff-after-edit")
+}
+
 func TestScrollbarsTooltipsAndSplitters(t *testing.T) {
 	runtime.LockOSThread()
 	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
@@ -459,7 +505,7 @@ func TestSettingsPage(t *testing.T) {
 	d.click("Paste from clipboard")
 
 	d.click("Settings")
-	for _, want := range []string{"Settings", "Theme", "Text size", "Line numbers", "Open documents in"} {
+	for _, want := range []string{"Settings", "Theme", "Text size", "Indent width", "Line numbers", "Open documents in"} {
 		if !d.hasLabel(want) {
 			t.Fatalf("settings page lacks %q: %s", want, d.labels())
 		}
@@ -551,6 +597,22 @@ func TestSplitterAtDeviceScale(t *testing.T) {
 			want := (split.Min.X+split.Max.X)/2 - delta
 			if absDiff(got, want) > 2 {
 				t.Fatalf("panel edge at %d after %d px drag, want %d (PxPerDp=%.2f)", got, delta, want, scale)
+			}
+			// Push the panel to its maximum, then shrink it. At the maximum
+			// the splitter must still start from the drawn edge.
+			d.drag(image.Pt(got, 400), image.Pt(got-400, 400))
+			maxSplit, ok := d.find("Resize panel", 0)
+			if !ok {
+				t.Fatalf("no panel splitter at max: %s", d.labels())
+			}
+			maxCenter := (maxSplit.Min.X + maxSplit.Max.X) / 2
+			d.drag(image.Pt(maxCenter, 400), image.Pt(maxCenter+delta, 400))
+			shrunk, ok := d.find("Resize panel", 0)
+			if !ok {
+				t.Fatalf("no panel splitter after shrink: %s", d.labels())
+			}
+			if got := (shrunk.Min.X + shrunk.Max.X) / 2; absDiff(got, maxCenter+delta) > 2 {
+				t.Fatalf("panel edge did not shrink from max: at %d want %d", got, maxCenter+delta)
 			}
 		})
 	}

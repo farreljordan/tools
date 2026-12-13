@@ -98,6 +98,9 @@ type App struct {
 	clearFocus bool
 	// captured means the active tool owns Escape/Tab/arrows.
 	captured bool
+	// tabCaptured means the active tool's text editor owns Tab/Shift+Tab for
+	// indentation, while Escape still returns to the rail.
+	tabCaptured bool
 }
 
 // Run creates the window and blocks until it closes. It must be called on a
@@ -145,6 +148,8 @@ func newApp(reg *tool.Registry) *App {
 		fontScale:  1,
 	}
 	a.railSplit.Label = "Resize sidebar"
+	a.railSplit.Min = 170
+	a.railSplit.Max = 360
 	p, perr := prefs.Load()
 	if perr == nil {
 		if p.Theme == "light" {
@@ -160,6 +165,9 @@ func newApp(reg *tool.Registry) *App {
 		a.order = append([]string(nil), p.ToolOrder...)
 		if p.FontScale >= 80 && p.FontScale <= 180 {
 			a.fontScale = float64(p.FontScale) / 100
+		}
+		if p.IndentWidth >= 1 && p.IndentWidth <= 16 {
+			ui.SetIndentWidth(p.IndentWidth)
 		}
 	} else {
 		slog.Warn("settings: using defaults", "err", perr)
@@ -294,6 +302,7 @@ func (a *App) savePrefs() {
 	p.RailWidth = a.railWidth
 	p.RailCollapsed = a.railCollapsed
 	p.FontScale = int(a.fontScale*100 + 0.5)
+	p.IndentWidth = ui.IndentWidth()
 	p.ToolOrder = append([]string(nil), a.order...)
 	p.ToolHidden = p.ToolHidden[:0]
 	for id := range a.hidden {
@@ -305,6 +314,8 @@ func (a *App) savePrefs() {
 }
 
 func (a *App) CaptureKeyboard(on bool) { a.captured = on }
+
+func (a *App) CaptureTab(on bool) { a.tabCaptured = on }
 
 func (a *App) OpenSearch() { a.openSearch(layout.Context{}) }
 
@@ -861,10 +872,10 @@ func (a *App) handleKeys(gtx layout.Context) {
 		key.Filter{Name: "0", Required: key.ModShortcut},
 	}
 	if !a.captured || a.search.open {
-		filters = append(filters,
-			key.Filter{Name: key.NameEscape},
-			key.Filter{Name: key.NameTab, Optional: key.ModShift},
-		)
+		filters = append(filters, key.Filter{Name: key.NameEscape})
+	}
+	if a.search.open || (!a.captured && !a.tabCaptured) {
+		filters = append(filters, key.Filter{Name: key.NameTab, Optional: key.ModShift})
 	}
 	if a.search.open {
 		filters = append(filters,

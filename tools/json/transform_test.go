@@ -9,6 +9,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/farreljordan/tools/internal/textdiff"
 	"github.com/farreljordan/tools/internal/tool"
 )
 
@@ -459,6 +460,58 @@ func TestHighlightStateUpdatesAndClears(t *testing.T) {
 	}
 }
 
+func TestDiffUsesSharedLinesAndCaches(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":1,"b":2,"c":3}`)
+	d := tl.Active()
+	// Two changed lines plus an added line, in pretty-printed form. Assigning
+	// the slices directly keeps the test independent of the Raw editor.
+	d.base = []byte("{\n  \"a\": 1,\n  \"b\": 2\n}")
+	d.data = []byte("{\n  \"a\": 10,\n  \"b\": 2,\n  \"c\": 3\n}")
+	d.Touch()
+	lines := tl.computeDiff()
+	if len(lines) < 4 {
+		t.Fatalf("diff has %d lines, want a multi-line diff: %+v", len(lines), lines)
+	}
+	var del, ins bool
+	for _, l := range lines {
+		if l.Kind == textdiff.Delete && len(l.Del) > 0 {
+			del = true
+		}
+		if l.Kind == textdiff.Insert && len(l.Ins) > 0 {
+			ins = true
+		}
+	}
+	if !del || !ins {
+		t.Fatalf("diff has no per-character segments: %+v", lines)
+	}
+	again := tl.computeDiff()
+	if len(again) == 0 || &again[0] != &lines[0] {
+		t.Fatal("unchanged diff was recomputed instead of using the cache")
+	}
+}
+
+// TestDiffCacheSurvivesDocumentReplace guards the Windows crash where the
+// diff cache held slices into a retired mmap and bytes.Equal touched unmapped
+// memory after an edit replaced the document.
+func TestDiffCacheSurvivesDocumentReplace(t *testing.T) {
+	tl, _ := pastedTool(t, `{"a":1}`)
+	tl.computeDiff() // populate the cache from the first document
+	if err := tl.replaceData([]byte("{\n  \"a\": 2\n}"), nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	tl.closeRetired() // unmap the old document
+	lines := tl.computeDiff()
+	var found bool
+	for _, l := range lines {
+		if strings.Contains(l.Text, "2") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("diff after replace = %+v", lines)
+	}
+}
+
 func TestDiffAgainstBase(t *testing.T) {
 	tl, _ := pastedTool(t, `{"a":1}`)
 	d := tl.Active()
@@ -485,23 +538,23 @@ func TestDiffAgainstBase(t *testing.T) {
 	if string(a) != `"{\"a\":1}"` || string(b) != `"{\"a\":2}"` {
 		t.Fatalf("escaped diff sides: %q vs %q", a, b)
 	}
-	lines := unifiedDiff(a, b)
+	lines := tl.computeDiff()
 	var added, removed int
 	for _, l := range lines {
-		if l.kind == diffAdd {
+		if l.Kind == textdiff.Insert {
 			added++
 		}
-		if l.kind == diffDel {
+		if l.Kind == textdiff.Delete {
 			removed++
 		}
 	}
 	if added != 1 || removed != 1 {
 		t.Fatalf("escaped diff +%d -%d, want +1 -1", added, removed)
 	}
-	// JSON mode is a readable line diff.
+	// Raw mode follows the document exactly, not a pretty-printed copy.
 	tl.diffEscaped = false
 	ja, jb := tl.diffBeforeAfter(d)
-	if !strings.Contains(string(ja), `"a": 1`) || !strings.Contains(string(jb), `"a": 2`) {
-		t.Fatalf("pretty diff sides: %q vs %q", ja, jb)
+	if string(ja) != `{"a":1}` || string(jb) != `{"a":2}` {
+		t.Fatalf("raw diff sides: %q vs %q", ja, jb)
 	}
 }

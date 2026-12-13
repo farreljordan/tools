@@ -23,6 +23,9 @@ func DebugPointer(where string, x, y float32, pxPerDp float32, extra ...any) {
 		return
 	}
 	args := []any{"where", where, "x", x, "y", y, "pxPerDp", pxPerDp}
+	if sx, sy, cx, cy, ok := debugCursor(); ok {
+		args = append(args, "screenX", sx, "screenY", sy, "clientX", cx, "clientY", cy)
+	}
 	args = append(args, extra...)
 	slog.Info("input", args...)
 }

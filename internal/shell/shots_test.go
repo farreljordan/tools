@@ -36,6 +36,7 @@ import (
 
 	"github.com/farreljordan/tools/internal/theme"
 	"github.com/farreljordan/tools/internal/tool"
+	"github.com/farreljordan/tools/internal/ui"
 	"github.com/farreljordan/tools/tools"
 )
 
@@ -69,6 +70,8 @@ func newDriver(t *testing.T, w, h int, mode theme.Mode, scale float64, dir, tag 
 	a.fontScale = scale
 	a.railCollapsed = false
 	a.railWidth = 200
+	// Headless pointer events are synthetic; never read the desktop cursor.
+	ui.SetScreenPointerEnabled(false)
 	// Release mapped documents before the test removes its temp directory:
 	// Windows cannot unlink a file that is still mapped.
 	t.Cleanup(a.closeTools)

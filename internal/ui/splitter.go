@@ -28,10 +28,30 @@ import (
 type Splitter struct {
 	Label    string
 	Dragging bool
+	// Min and Max bound the pane width in dp. 0 means unbounded. When a drag
+	// hits a bound the press position is re-anchored to it, so moving back
+	// moves the edge immediately instead of requiring the cursor to travel
+	// through a dead zone.
+	Min, Max int
 	hovered  bool
 	pressPx  float32
 	startPx  float32
 	pxPerDp  float32
+	// pressScreen anchors the physical cursor at press time. Drag math uses
+	// screen deltas on Windows, not the area-local event positions, because a
+	// pane resize can change the area transform between the press and a move.
+	pressScreen float32
+	screenOK    bool
+}
+
+// screenPointerHook lets tests supply a deterministic physical cursor.
+var screenPointerHook func() (x, y float32, ok bool)
+
+func screenPosition() (x, y float32, ok bool) {
+	if screenPointerHook != nil {
+		return screenPointerHook()
+	}
+	return screenPointer()
 }
 
 // Update handles pointer events. cur is the current width in dp; it returns
@@ -58,6 +78,13 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 			if e.Buttons.Contain(pointer.ButtonPrimary) {
 				s.Dragging = true
 				s.pressPx = e.Position.X
+				s.screenOK = false
+				if e.Source == pointer.Mouse {
+					if sx, _, ok := screenPosition(); ok {
+						s.pressScreen = sx
+						s.screenOK = true
+					}
+				}
 				// Capture the metric at press time. A DPI change in the middle
 				// of a drag (moving between monitors) must not rescale the
 				// amount already dragged.
@@ -72,7 +99,34 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 		case pointer.Drag:
 			DebugPointer("splitter.drag", e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "splitter", s.Label, "dragging", s.Dragging)
 			if s.Dragging {
-				px := s.startPx + float32(sign)*(e.Position.X-s.pressPx)
+				dx := e.Position.X - s.pressPx
+				if s.screenOK && e.Source == pointer.Mouse {
+					if sx, _, ok := screenPosition(); ok {
+						dx = sx - s.pressScreen
+					}
+				}
+				px := s.startPx + float32(sign)*dx
+				minPx, maxPx := float32(0), float32(0)
+				if s.Min > 0 {
+					minPx = float32(gtx.Dp(unit.Dp(s.Min)))
+				}
+				if s.Max > 0 {
+					maxPx = float32(gtx.Dp(unit.Dp(s.Max)))
+				}
+				if minPx > 0 && px < minPx {
+					px = minPx
+					s.startPx, s.pressPx = px, e.Position.X
+					if sx, _, ok := screenPosition(); ok {
+						s.pressScreen = sx
+					}
+				}
+				if maxPx > 0 && px > maxPx {
+					px = maxPx
+					s.startPx, s.pressPx = px, e.Position.X
+					if sx, _, ok := screenPosition(); ok {
+						s.pressScreen = sx
+					}
+				}
 				w = int(px/s.pxPerDp + 0.5)
 				DebugPointer("splitter.result", e.Position.X, e.Position.Y, s.pxPerDp, "splitter", s.Label, "width", w)
 				changed = true

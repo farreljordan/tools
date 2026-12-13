@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -17,6 +18,13 @@ type Document struct {
 	ID   uint64
 	Path string
 	Name string
+
+	// serial is unique for every Document instance, and revision changes
+	// whenever the bytes Base()/Data() report change in place. The diff view
+	// caches by these two numbers; holding slices from a retired mmap would
+	// dereference unmapped memory.
+	serial   uint64
+	revision uint64
 
 	data []byte
 	size int
@@ -71,6 +79,10 @@ type childrenCache struct {
 	err      error
 }
 
+// docSerial numbers Document instances so a cache can never mistake a reused
+// address for the same document.
+var docSerial atomic.Uint64
+
 func openDocument(id uint64, path string) (*Document, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -106,6 +118,7 @@ func openDocument(id uint64, path string) (*Document, error) {
 		ID:       id,
 		Path:     path,
 		Name:     filepath.Base(path),
+		serial:   docSerial.Add(1),
 		data:     data,
 		size:     size,
 		mm:       m,
@@ -189,6 +202,17 @@ func (d *Document) Base() []byte {
 	}
 	return d.data
 }
+
+// Serial identifies this Document instance; it is never reused, even when a
+// transform replaces the document with new bytes.
+func (d *Document) Serial() uint64 { return d.serial }
+
+// Revision changes when Base or Data changes in place. A replaced document is
+// a new Serial, so a revision bump is only needed when clearing the saved base.
+func (d *Document) Revision() uint64 { return d.revision }
+
+// Touch invalidates derived caches that key off this document's bytes.
+func (d *Document) Touch() { d.revision++ }
 
 // SetFocus records the single path child to show for a container. Search jumps
 // use it to avoid indexing millions of preceding siblings.

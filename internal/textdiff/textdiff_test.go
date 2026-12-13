@@ -47,6 +47,18 @@ func TestInlineSegs(t *testing.T) {
 	}
 }
 
+// TestInlineSegsTrailingChange guards the common-prefix match: aaa -> aaA
+// changes the last character, not the first one.
+func TestInlineSegsTrailingChange(t *testing.T) {
+	del, ins := InlineSegs("aaa", "aaA")
+	if len(del) != 2 || del[0] != (Seg{Text: "aa"}) || del[1] != (Seg{Text: "a", Changed: true}) {
+		t.Fatalf("del = %+v", del)
+	}
+	if len(ins) != 2 || ins[0] != (Seg{Text: "aa"}) || ins[1] != (Seg{Text: "A", Changed: true}) {
+		t.Fatalf("ins = %+v", ins)
+	}
+}
+
 func TestUnifiedInlinePairs(t *testing.T) {
 	lines := UnifiedInline("a\nhello world", "a\nhello there")
 	// One delete line and one insert line carry inline segments.

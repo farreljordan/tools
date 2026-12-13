@@ -108,10 +108,14 @@ type Tool struct {
 	pendingLibToggle    string
 	hasPendingLibToggle bool
 
-	rawView         bool
-	diffView        bool
-	diffEscaped     bool
-	diffList        widget.List
+	rawView     bool
+	diffView    bool
+	diffEscaped bool
+	diffList    widget.List
+	// The diff cache is keyed by the current base/current bytes and the
+	// JSON/escaped toggle so dragging a splitter never re-runs the O(n*m)
+	// diff on every frame.
+	diffCache       diffCache
 	rawEscaped      bool
 	escapedSrc      bool
 	rawDocID        uint64
@@ -233,17 +237,19 @@ func (t *Tool) btn(id string) *widget.Clickable {
 func New(initial ...string) *Tool {
 	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true, nextID: 1, measureCache: map[string]int{}}
 	t.detailSplit.Label = "Resize panel"
+	t.detailSplit.Min = 200
+	t.detailSplit.Max = 720
 	t.list.Axis = layout.Vertical
 	t.pathEd.SingleLine = true
 	t.pathEd.Submit = true
 	t.libList.Axis = layout.Vertical
 	t.rightList.Axis = layout.Vertical
 	t.diffList.Axis = layout.Vertical
-	t.diffEscaped = true
 	t.menuList.Axis = layout.Vertical
 	t.rawArea.Editor.SingleLine = false
 	// Search keeps focus in the find field; the match must still show.
 	t.rawArea.Editor.PaintSelectionWhenUnfocused = true
+	t.rawArea.OnChange = t.rawEdited
 	t.rawArea.Editor.InputHint = key.HintText
 	t.findEditor.SingleLine = true
 	t.findEditor.Submit = true

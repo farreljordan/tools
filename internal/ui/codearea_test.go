@@ -94,3 +94,77 @@ func absInt(n int) int {
 	}
 	return n
 }
+
+// TestCodeAreaIndent covers Tab/Shift+Tab block indentation and the indent
+// width setting.
+func TestCodeAreaIndent(t *testing.T) {
+	ca := &CodeArea{}
+	set := func(s string, start, end int) {
+		ca.SetText(s)
+		ca.Editor.SetCaret(start, end)
+	}
+	sel := func() (int, int) {
+		a, b := ca.Editor.Selection()
+		return min(a, b), max(a, b)
+	}
+
+	set("a\nb\nc", 5, 0) // select everything
+	if !ca.indent(false) {
+		t.Fatal("indent reported no change")
+	}
+	want := "    a\n    b\n    c"
+	if got := ca.Editor.Text(); got != want {
+		t.Fatalf("indent = %q, want %q", got, want)
+	}
+	if a, b := sel(); a != 0 || b != len([]rune(want)) {
+		t.Fatalf("selection after indent = %d..%d", a, b)
+	}
+	if !ca.indent(true) {
+		t.Fatal("outdent reported no change")
+	}
+	if got := ca.Editor.Text(); got != "a\nb\nc" {
+		t.Fatalf("outdent = %q", got)
+	}
+
+	SetIndentWidth(2)
+	defer SetIndentWidth(4)
+	set("x\ny", 3, 0)
+	ca.indent(false)
+	if got := ca.Editor.Text(); got != "  x\n  y" {
+		t.Fatalf("width 2 indent = %q", got)
+	}
+	ca.indent(true)
+	if got := ca.Editor.Text(); got != "x\ny" {
+		t.Fatalf("width 2 outdent = %q", got)
+	}
+	SetIndentWidth(4)
+
+	// No selection: Tab inserts at the caret and Shift+Tab removes it.
+	set("abc", 0, 0)
+	ca.indent(false)
+	if got := ca.Editor.Text(); got != "    abc" {
+		t.Fatalf("caret tab = %q", got)
+	}
+	if a, b := sel(); a != 4 || b != 4 {
+		t.Fatalf("caret after tab = %d..%d", a, b)
+	}
+	ca.indent(true)
+	if got := ca.Editor.Text(); got != "abc" {
+		t.Fatalf("caret shift-tab = %q", got)
+	}
+
+	// A selection ending exactly at the next line's start must not indent that
+	// line.
+	set("a\nb", 2, 0)
+	ca.indent(false)
+	if got := ca.Editor.Text(); got != "    a\nb" {
+		t.Fatalf("partial line indent = %q", got)
+	}
+
+	// Mixed indentation removes only what is there.
+	set("    a\n  b\n\tc", 12, 0)
+	ca.indent(true)
+	if got := ca.Editor.Text(); got != "a\nb\nc" {
+		t.Fatalf("mixed outdent = %q", got)
+	}
+}
