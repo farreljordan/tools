@@ -69,6 +69,9 @@ func newDriver(t *testing.T, w, h int, mode theme.Mode, scale float64, dir, tag 
 	a.fontScale = scale
 	a.railCollapsed = false
 	a.railWidth = 200
+	// Release mapped documents before the test removes its temp directory:
+	// Windows cannot unlink a file that is still mapped.
+	t.Cleanup(a.closeTools)
 	win, err := headless.NewWindow(w, h)
 	if err != nil {
 		t.Skipf("headless GPU unavailable: %v", err)

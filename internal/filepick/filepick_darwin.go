@@ -17,3 +17,11 @@ func command(title string, f Filter) (*exec.Cmd, error) {
 	script += ")"
 	return exec.Command("osascript", "-e", script), nil
 }
+
+func open(title string, f Filter) (string, error) {
+	cmd, err := command(title, f)
+	if err != nil {
+		return "", err
+	}
+	return runCommand(cmd)
+}

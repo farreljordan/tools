@@ -303,24 +303,24 @@ func (t *Tool) textHL(gtx layout.Context, env tool.Env, x, y int, s string, col 
 	return t.text(gtx, env, x, y, s, col, true, maxX)
 }
 
-// measure returns the width of mono code text without drawing it.
+// measure returns the width of mono code text without drawing it. It goes
+// through ui.Measure, the same shaper that draws the label, so fractional
+// glyph advances at 125/150% scaling produce highlight boxes that line up with
+// the glyphs instead of a guessed constant character width.
 func (t *Tool) measure(gtx layout.Context, env tool.Env, s string) int {
 	if s == "" {
 		return 0
 	}
-	key := fmt.Sprintf("%.2f/%d/%s", gtx.Metric.PxPerSp, len(s), s)
+	key := fmt.Sprintf("%.3f/%.1f/%s", gtx.Metric.PxPerSp, env.Theme.Type.Code, s)
 	if w, ok := t.measureCache[key]; ok {
 		return w
 	}
-	m := op.Record(gtx.Ops)
-	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Dp(unit.Dp(18)))}
-	d := env.UI.Label(gtx, s, env.Theme.Type.Code, color.NRGBA{}, true)
-	m.Stop()
+	w := env.UI.Measure(gtx, s, env.Theme.Type.Code, true).X
 	if len(t.measureCache) > 8192 {
 		t.measureCache = map[string]int{}
 	}
-	t.measureCache[key] = d.Size.X
-	return d.Size.X
+	t.measureCache[key] = w
+	return w
 }
 
 func closeGlyph(k Kind) string {

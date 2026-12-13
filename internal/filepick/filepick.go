@@ -1,7 +1,7 @@
-// Package filepick opens the operating system's own "choose a file" dialog
-// without adding a dependency: AppleScript on macOS, PowerShell (WinForms) on
-// Windows, zenity or kdialog elsewhere. The dialog runs in another process,
-// so Open blocks; call it from a goroutine.
+// Package filepick opens the operating system's own "choose a file" dialog.
+// It uses AppleScript on macOS, the native Common Item Dialog (IFileDialog) on
+// Windows, and zenity or kdialog elsewhere. The macOS and Linux helpers run in
+// another process, so Open blocks there; call it from a goroutine.
 package filepick
 
 import (
@@ -41,10 +41,11 @@ func Open(title string, f Filter) (string, error) {
 	if Override != nil {
 		return Override(title, f)
 	}
-	cmd, err := command(title, f)
-	if err != nil {
-		return "", err
-	}
+	return open(title, f)
+}
+
+// runCommand runs a platform helper and returns the trimmed path it printed.
+func runCommand(cmd *exec.Cmd) (string, error) {
 	out, err := cmd.Output()
 	path := strings.TrimSpace(string(out))
 	if err != nil {

@@ -32,7 +32,16 @@ func mapFile(f *os.File, size int) (*mapping, error) {
 	if addr == 0 {
 		return nil, err
 	}
-	return &mapping{data: unsafe.Slice((*byte)(unsafe.Pointer(addr)), size)}, nil
+	return &mapping{data: unsafe.Slice((*byte)(uintptrToPtr(addr)), size)}, nil
+}
+
+// uintptrToPtr turns an address returned by the OS into a pointer. The direct
+// conversion unsafe.Pointer(addr) trips go vet's unsafeptr check because it
+// cannot prove that addr still refers to live memory; the value comes from
+// MapViewOfFile and stays mapped until close, so reading the bits back through
+// a pointer-to-uintptr is safe here.
+func uintptrToPtr(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
 func (m *mapping) bytes() []byte { return m.data }

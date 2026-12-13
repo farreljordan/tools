@@ -109,6 +109,13 @@ type Configurable interface {
 	Settings() []Setting
 }
 
+// Closer is optional. A tool that owns OS resources (memory-mapped files,
+// temporary files) implements it so the shell can release them when the window
+// closes. On Windows a mapped file cannot be removed until it is unmapped.
+type Closer interface {
+	Close()
+}
+
 // Tool is the whole contract.
 type Tool interface {
 	// ID is stable, lowercase and used for routing.

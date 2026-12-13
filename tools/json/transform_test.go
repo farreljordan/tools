@@ -436,6 +436,18 @@ func TestHighlightStateUpdatesAndClears(t *testing.T) {
 	if tl.matchSel == [2]int{} {
 		t.Fatal("Raw search did not record the match span")
 	}
+	// A query with no match must clear the span immediately; otherwise the
+	// old word keeps its match colour while the user is still typing.
+	tl.findEditor.SetText("zzz")
+	tl.startFind(layout.Context{})
+	if tl.matchSel != [2]int{} {
+		t.Fatalf("stale match span after no-match query: %v", tl.matchSel)
+	}
+	tl.findEditor.SetText("")
+	tl.startFind(layout.Context{})
+	if tl.matchSel != [2]int{} {
+		t.Fatalf("stale match span after clearing the query: %v", tl.matchSel)
+	}
 	tl.hlQuery = "ada"
 	tl.matchSel = [2]int{1, 4}
 	if err := tl.replaceData([]byte(`{"name":"Grace"}`), nil, nil, true); err != nil {

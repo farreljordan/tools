@@ -32,3 +32,11 @@ func command(title string, f Filter) (*exec.Cmd, error) {
 	}
 	return nil, ErrUnavailable
 }
+
+func open(title string, f Filter) (string, error) {
+	cmd, err := command(title, f)
+	if err != nil {
+		return "", err
+	}
+	return runCommand(cmd)
+}

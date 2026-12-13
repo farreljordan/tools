@@ -188,33 +188,68 @@ func (r *Renderer) codeGutter(gtx layout.Context, c *CodeArea, body image.Rectan
 	}
 }
 
+// visibleLines reports the zero-based first and last line that have at least
+// one visible rune, the number of lines in that span, and the total line
+// count. A scrollbar measured in runes drifts on documents with long lines;
+// lines are the unit a reader perceives.
+func (c *CodeArea) visibleLines() (first, last, span, total int) {
+	starts := c.LineStarts()
+	total = len(starts)
+	firstRune, lastRune, n := c.Visible()
+	if n == 0 || total == 0 {
+		return 0, 0, 0, total
+	}
+	first = sort.Search(total, func(i int) bool { return starts[i] > firstRune }) - 1
+	if first < 0 {
+		first = 0
+	}
+	last = sort.Search(total, func(i int) bool { return starts[i] > lastRune }) - 1
+	last = min(max(last, first), total-1)
+	return first, last, last - first + 1, total
+}
+
 // codeScrollbar draws a draggable scrollbar. Dragging or clicking the track
 // moves the caret to the matching place, which scrolls the editor there (the
 // mouse wheel and trackpad scroll it directly).
+//
+// Gio delivers pointer events in the coordinate space of the clip area that
+// registered the tag, which here is exactly track's space. Do not add
+// track.Min: doing that shifts every click by the top padding and the thumb
+// visibly lags the cursor.
 func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Rectangle) {
-	first, last, n := c.Visible()
-	if n == 0 || track.Dy() < gtx.Dp(unit.Dp(24)) || (first == 0 && last >= n-1) {
+	starts := c.LineStarts()
+	firstLine, lastLine, span, total := c.visibleLines()
+	if total == 0 || span == 0 || track.Dy() < gtx.Dp(unit.Dp(24)) {
 		c.sbDragging = false
 		return
 	}
-	span := last - first + 1
+	if firstLine == 0 && lastLine >= total-1 {
+		c.sbDragging = false
+		return
+	}
 	h := track.Dy()
-	thumbH := max(h*span/n, gtx.Dp(unit.Dp(28)))
-	thumbY := track.Min.Y + (h-thumbH)*first/max(n-span, 1)
+	thumbH := max(h*span/total, gtx.Dp(unit.Dp(28)))
+	thumbY := track.Min.Y
+	if scrollable := total - span; scrollable > 0 {
+		thumbY += (h - thumbH) * firstLine / scrollable
+	}
 	if thumbY+thumbH > track.Max.Y {
 		thumbY = track.Max.Y - thumbH
 	}
 	thumb := image.Rect(track.Min.X+gtx.Dp(unit.Dp(3)), thumbY, track.Max.X-gtx.Dp(unit.Dp(3)), thumbY+thumbH)
-	scrollTo := func(y int) {
-		frac := float64(y-track.Min.Y) / float64(max(h-thumbH, 1))
+	scrollTo := func(thumbTop int) {
+		frac := float64(thumbTop-track.Min.Y) / float64(max(h-thumbH, 1))
 		frac = math.Max(0, math.Min(1, frac))
-		target := int(frac * float64(n-span))
-		caret := target
-		if target > first {
-			// Moving down: put the caret at the bottom edge so the view's
-			// top lands near target.
-			caret = min(target+span-1, n)
+		scrollable := max(total-span, 1)
+		target := int(math.Round(frac * float64(scrollable)))
+		target = min(max(target, 0), max(total-span, 0))
+		caretLine := target
+		if target > firstLine {
+			// Moving down: put the caret on the bottom visible line so the
+			// view's top lands near target.
+			caretLine = min(target+span-1, total-1)
 		}
+		caret := starts[caretLine]
 		c.Editor.SetCaret(caret, caret)
 		gtx.Execute(op.InvalidateCmd{})
 	}
@@ -227,7 +262,7 @@ func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Re
 		if !ok {
 			continue
 		}
-		y := int(e.Position.Y) + track.Min.Y
+		y := int(e.Position.Y)
 		DebugPointer("scroll."+e.Kind.String(), e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "track", track, "thumb", thumb)
 		switch e.Kind {
 		case pointer.Press:
@@ -253,9 +288,7 @@ func (r *Renderer) codeScrollbar(gtx layout.Context, c *CodeArea, track image.Re
 	}
 	RRect(gtx, col, thumb, thumb.Dx()/2)
 	area := clip.Rect(track).Push(gtx.Ops)
-	off := op.Offset(track.Min).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.sbDragging)
 	pointer.CursorDefault.Add(gtx.Ops)
-	off.Pop()
 	area.Pop()
 }

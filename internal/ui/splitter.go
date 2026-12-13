@@ -8,12 +8,20 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 )
 
 // Splitter is a draggable vertical edge between two panes (the sidebar, the
-// side panel). It owns a hit strip a few dp wide with a resize cursor, shows
+// side panel). It owns a hit strip several dp wide with a resize cursor, shows
 // a small grip so the edge reads as draggable, and lights up while hovered or
 // dragged.
+//
+// Windows reports pointer positions in physical pixels, while pane widths are
+// stored in dp. The press therefore captures the current metric and the edge's
+// pixel position; every drag is applied as a pixel delta and converted back to
+// dp once, at the end. Nothing in the middle of a drag depends on a metric that
+// could change (moving the window between monitors rescales dp, but must not
+// rescale the distance already dragged).
 //
 // The hit strip is registered without an offset op, so pointer positions are
 // in the caller's coordinates and stay stable while the edge moves.
@@ -21,10 +29,9 @@ type Splitter struct {
 	Label    string
 	Dragging bool
 	hovered  bool
-	pressX   float32
+	pressPx  float32
 	startPx  float32
 	pxPerDp  float32
-	startW   int
 }
 
 // Update handles pointer events. cur is the current width in dp; it returns
@@ -50,8 +57,7 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 			DebugPointer("splitter.press", e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "splitter", s.Label)
 			if e.Buttons.Contain(pointer.ButtonPrimary) {
 				s.Dragging = true
-				s.pressX = e.Position.X
-				s.startW = cur
+				s.pressPx = e.Position.X
 				// Capture the metric at press time. A DPI change in the middle
 				// of a drag (moving between monitors) must not rescale the
 				// amount already dragged.
@@ -59,12 +65,14 @@ func (s *Splitter) Update(gtx layout.Context, cur, sign int) (w int, changed, en
 				if s.pxPerDp <= 0 {
 					s.pxPerDp = 1
 				}
-				s.startPx = float32(cur) * s.pxPerDp
+				// Match the pixel width the layout actually draws (gtx.Dp
+				// rounds), so the first drag frame does not jump by a pixel.
+				s.startPx = float32(gtx.Dp(unit.Dp(cur)))
 			}
 		case pointer.Drag:
 			DebugPointer("splitter.drag", e.Position.X, e.Position.Y, gtx.Metric.PxPerDp, "splitter", s.Label, "dragging", s.Dragging)
 			if s.Dragging {
-				px := s.startPx + float32(sign)*(e.Position.X-s.pressX)
+				px := s.startPx + float32(sign)*(e.Position.X-s.pressPx)
 				w = int(px/s.pxPerDp + 0.5)
 				DebugPointer("splitter.result", e.Position.X, e.Position.Y, s.pxPerDp, "splitter", s.Label, "width", w)
 				changed = true
@@ -87,7 +95,7 @@ func (r *Renderer) Splitter(gtx layout.Context, s *Splitter, x, y0, y1 int) {
 		Fill(gtx, p.Accent, image.Rect(x-1, y0, x+1, y1))
 	}
 	// Grip: a short pill centred on the edge, visible at rest.
-	gh, gw := gtx.Dp(28), gtx.Dp(4)
+	gh, gw := gtx.Dp(unit.Dp(28)), gtx.Dp(unit.Dp(4))
 	cy := (y0 + y1) / 2
 	grip := image.Rect(x-gw/2, cy-gh/2, x-gw/2+gw, cy+gh/2)
 	col := Mix(p.Border, p.Muted, 0.35)
@@ -95,7 +103,10 @@ func (r *Renderer) Splitter(gtx layout.Context, s *Splitter, x, y0, y1 int) {
 		col = p.Accent
 	}
 	RRect(gtx, col, grip, gw/2)
-	half := gtx.Dp(6)
+	// A generous strip makes the edge easy to grab at 125/150% scaling while
+	// the visible rule stays 1px. The cursor is registered on this same area,
+	// so it wins over any cursor from the panes next to it.
+	half := gtx.Dp(unit.Dp(8))
 	area := clip.Rect(image.Rect(x-half, y0, x+half, y1)).Push(gtx.Ops)
 	pointer.CursorColResize.Add(gtx.Ops)
 	event.Op(gtx.Ops, s)

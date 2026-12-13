@@ -151,7 +151,7 @@ func newApp(reg *tool.Registry) *App {
 			a.mode = theme.Light
 		}
 		if p.RailWidth > 0 {
-			a.railWidth = p.RailWidth
+			a.railWidth = min(max(p.RailWidth, 170), 360)
 		}
 		a.railCollapsed = p.RailCollapsed
 		for _, id := range p.ToolHidden {
@@ -182,12 +182,23 @@ func (a *App) loop(w *app.Window) error {
 		e := w.Event()
 		switch e := e.(type) {
 		case app.DestroyEvent:
+			a.closeTools()
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&a.ops, e)
 			a.layout(gtx)
 			e.Frame(gtx.Ops)
 			a.noteFrame()
+		}
+	}
+}
+
+// closeTools releases resources held by tools (memory-mapped files, temp
+// files) before the process exits. It is idempotent.
+func (a *App) closeTools() {
+	for _, t := range a.reg.Tools() {
+		if c, ok := t.(tool.Closer); ok {
+			c.Close()
 		}
 	}
 }

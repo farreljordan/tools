@@ -394,6 +394,23 @@ func (t *Tool) closeDoc(i int) {
 	t.invalidate()
 }
 
+// Close releases every mapped document. The shell calls it when the window
+// closes, and tests call it before removing their temporary directory: a
+// memory-mapped file cannot be deleted on Windows until it is unmapped.
+// It is idempotent.
+func (t *Tool) Close() {
+	t.cancelFind()
+	t.mu.Lock()
+	docs := t.docs
+	t.docs = nil
+	t.active = 0
+	t.mu.Unlock()
+	for _, d := range docs {
+		d.Close()
+	}
+	t.closeRetired()
+}
+
 func (t *Tool) retainDocs() []*Document {
 	t.mu.RLock()
 	snapshot := append([]*Document(nil), t.docs...)

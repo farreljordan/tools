@@ -37,6 +37,7 @@ func (t *Tool) closeFind(gtx layout.Context) {
 	t.findQuery = ""
 	t.findDone = true
 	t.findMu.Unlock()
+	t.matchSel = [2]int{}
 	gtx.Execute(key.FocusCmd{})
 	if t.host != nil {
 		t.host.CaptureKeyboard(t.editing)
@@ -70,6 +71,10 @@ func (t *Tool) startFind(gtx layout.Context) {
 		t.findMu.Lock()
 		t.findDone = true
 		t.findMu.Unlock()
+		// Drop the previous match colour immediately: an empty query has no
+		// matches, and leaving the old span highlighted reads as lag.
+		t.matchSel = [2]int{}
+		t.invalidate()
 		return
 	}
 	if t.rawView {
@@ -305,6 +310,10 @@ func (t *Tool) findInEditorText(forward bool) bool {
 		}
 	}
 	if idx < 0 {
+		// No match: clear the old span so a stale highlight cannot linger
+		// while the user edits the query.
+		t.matchSel = [2]int{}
+		t.invalidate()
 		return false
 	}
 	s := utf8.RuneCountInString(text[:idx])
@@ -318,6 +327,11 @@ func (t *Tool) findInEditorText(forward bool) bool {
 	t.findMu.Lock()
 	t.findCur = n
 	t.findMu.Unlock()
+	// Repaint even if the selection did not move (a repeated match or a
+	// programmatic SetCaret): the match colour is derived from state set in
+	// this same frame, and Windows can otherwise show the old selection until
+	// the next pointer/key event.
+	t.invalidate()
 	return true
 }
 
