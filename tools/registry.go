@@ -6,6 +6,7 @@ package tools
 import (
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/tools/base64"
+	"github.com/farreljordan/tools/tools/diff"
 	json "github.com/farreljordan/tools/tools/json"
 )
 
@@ -15,5 +16,6 @@ func All(files ...string) []tool.Tool {
 	return []tool.Tool{
 		json.New(files...),
 		base64.New(),
+		diff.New(),
 	}
 }

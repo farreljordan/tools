@@ -150,7 +150,7 @@ func diffMiddle(a, b []string) []diffLine {
 			rev = append(rev, diffLine{diffCtx, a[i-1]})
 			i--
 			j--
-		case i > 0 && (j == 0 || dp[i-1][j] >= dp[i][j-1]):
+		case i > 0 && (j == 0 || dp[i-1][j] > dp[i][j-1]):
 			rev = append(rev, diffLine{diffDel, a[i-1]})
 			i--
 		default:

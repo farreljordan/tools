@@ -4,8 +4,8 @@ import "testing"
 
 func TestDefaultRailIsRealToolsOnly(t *testing.T) {
 	all := All()
-	if len(all) != 2 || all[0].ID() != "json" || all[1].ID() != "base64" {
-		t.Fatalf("default tools = %v, want json and base64", ids(all))
+	if len(all) != 3 || all[0].ID() != "json" || all[1].ID() != "base64" || all[2].ID() != "diff" {
+		t.Fatalf("default tools = %v, want json, base64 and diff", ids(all))
 	}
 }
 

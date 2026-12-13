@@ -3,7 +3,7 @@
 One fast desktop window for small utilities. Go + [Gio](https://gioui.org),
 GPU-rendered, no webview and no HTML.
 
-Ships with **JSON** and **Base64**. The shell owns the rail, routing, theme,
+Ships with **JSON**, **Base64** and **Diff**. The shell owns the rail, routing, theme,
 keyboard focus, global search and toasts; each tool is a small module behind
 `tool.Tool`.
 
@@ -139,6 +139,12 @@ output. PNG/JPEG/GIF can be opened from the image bar (system picker) and the
 decoded image preview is shown in the input pane.
 
 ![Base64](docs/screenshot-base64.png)
+
+## Diff
+
+Compare two texts side by side: type or paste into **A** and **B** and a
+unified, git-review style diff (red `−` removed, green `+` added) updates live.
+*Swap*, *Clear*, *Line numbers*, and *Copy diff* are on the toolbar.
 
 ## Settings and text size
 
