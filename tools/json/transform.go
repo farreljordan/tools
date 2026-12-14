@@ -105,6 +105,14 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 		if len(nd.history) > historyLimit {
 			nd.history = nd.history[len(nd.history)-historyLimit:]
 		}
+	} else if record {
+		// This step is too large to keep. Older versions must go too:
+		// otherwise Undo would silently revert this step together with
+		// the one before it.
+		nd.history = nil
+		if nd.escapedView {
+			nd.escapeAt = 0
+		}
 	}
 	if remap != nil {
 		old.cacheMu.Lock()
@@ -134,6 +142,12 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	t.rawEscaped = false
 	t.loadRawBuffer(nd)
 	t.rawArea.Editor.ReadOnly = !t.editing
+	if t.findOpen && !t.rawView {
+		// Tree find results hold byte offsets into the old bytes; jumping
+		// to one after an edit would land on a non-node and mark the
+		// document invalid. Search the new bytes again.
+		t.startFind(layout.Context{})
+	}
 	t.invalidate()
 	return nil
 }
@@ -461,6 +475,12 @@ func (t *Tool) applyValueEdit(gtx layout.Context) {
 	n := row.Node
 	if d.Size() > transformLimit {
 		t.notify("Editing is limited to 32MB", ui.LevelWarning)
+		return
+	}
+	if !n.Kind.container() && n.End-n.Start > valueEditLimit {
+		// The field was left empty because the value is too long to load;
+		// applying it would replace the value with "".
+		t.valueErr = "This value is too long to edit here · use Raw"
 		return
 	}
 	in := t.valueEd.Text()

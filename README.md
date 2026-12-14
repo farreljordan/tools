@@ -94,6 +94,35 @@ edits, and recent document changes; `Cmd/Ctrl+Shift+Z` redoes them. Every
 action reports in a bottom-right toast; errors never take focus. The toast and
 error text are also written to the app log.
 
+### Replace and redact
+
+The side panel's **Replace** tab (also *Replace / Redact…* in the `…` menu and
+Actions panel) rewrites the whole document in one step. Key order, formatting
+and untouched numbers are kept exactly, and the result is always valid JSON.
+Choices are dropdowns; free text is only for the text itself and *Custom…*.
+
+- **Keys** are picked from **Choose keys from this document**, a list of the
+  document's key names (match anywhere) and exact places such as
+  `$.items[*].price` (`[*]` = every array item). Anything else can be typed in
+  *or type a key*. Each chosen key shows whether it matches anywhere or one
+  place, with × to remove it. Each mode keeps its own list.
+- **Text** replaces text inside string values (optionally key names too), in
+  the whole document or only under chosen keys. Numbers, `true/false` and
+  `null` are never touched.
+- **Value** replaces the value of the chosen keys — the first match or all.
+  *New value* is a dropdown (Text, Number, true, false, null, JSON) and the
+  line under it shows exactly what will be written.
+- **Redact** works on every value or on the chosen keys. *Each type becomes*
+  has one dropdown per original type: Text (`""`, `"[REDACTED]"`, `"***"`,
+  custom text, keep), Number (`0`, `-1`, `null`, custom number, keep),
+  true/false, null, and — by keys — Object and Array (*Redact inside* keeps
+  keys and array length, or `{}` / `[]` / `null`). Redacting all values keeps
+  every key and the nesting, so the shape is still readable.
+
+**Apply** (`Enter`) changes the document and can be undone. **Copy result**
+copies the rewritten JSON and leaves the document as it is — handy for
+handing a scrubbed copy to someone else or to an AI.
+
 ### Views and layout
 
 - **Tree | Raw | Diff** are separate views. The side panel stays visible in each.

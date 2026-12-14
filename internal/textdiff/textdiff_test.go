@@ -75,3 +75,50 @@ func TestUnifiedInlinePairs(t *testing.T) {
 		t.Fatalf("inline pair missing: %+v", lines)
 	}
 }
+
+// A block of changed lines pairs line by line, so each line's highlight
+// covers only what changed in it.
+func TestUnifiedInlinePairsBlocks(t *testing.T) {
+	a := "{\n  \"name\": \"Ana\",\n  \"key\": \"DD6C-E64A\",\n  \"url\": \"api/v4/x\"\n}"
+	b := "{\n  \"name\": \"\",\n  \"key\": \"\",\n  \"url\": \"\"\n}"
+	lines := UnifiedInline(a, b)
+	var dels, inss []Line
+	for _, l := range lines {
+		switch l.Kind {
+		case Delete:
+			dels = append(dels, l)
+		case Insert:
+			inss = append(inss, l)
+		}
+	}
+	if len(dels) != 3 || len(inss) != 3 {
+		t.Fatalf("got %d deletes, %d inserts", len(dels), len(inss))
+	}
+	for k, want := range []string{"Ana", "DD6C-E64A", "api/v4/x"} {
+		var changed string
+		for _, s := range dels[k].Del {
+			if s.Changed {
+				changed += s.Text
+			}
+		}
+		if changed != want {
+			t.Fatalf("line %d: changed %q, want %q (%+v)", k, changed, want, dels[k].Del)
+		}
+		for _, s := range inss[k].Ins {
+			if s.Changed {
+				t.Fatalf("insert line %d highlights %q; only the value was removed", k, s.Text)
+			}
+		}
+	}
+}
+
+// Lines with almost nothing in common are not aligned character by
+// character: the renderer tints them whole instead of scattering highlights.
+func TestUnifiedInlineSkipsUnrelated(t *testing.T) {
+	lines := UnifiedInline("x\nabcdefghij\ny", "x\nqrstuvwxyz\ny")
+	for _, l := range lines {
+		if len(l.Del) > 0 || len(l.Ins) > 0 {
+			t.Fatalf("unrelated lines aligned: %+v", l)
+		}
+	}
+}

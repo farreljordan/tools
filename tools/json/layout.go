@@ -836,6 +836,20 @@ func (t *Tool) handleKeys(gtx layout.Context) {
 	if t.Active() == nil || t.startOpen {
 		return
 	}
+	if t.rw.focused(gtx) {
+		// Typing in the Replace tab: letters must not reach Tree
+		// shortcuts, and Esc only leaves the field.
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				gtx.Execute(key.FocusCmd{})
+			}
+		}
+		return
+	}
 	if t.rawView {
 		t.handleRawKeys(gtx)
 		return

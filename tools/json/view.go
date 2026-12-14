@@ -356,15 +356,47 @@ func (t *Tool) keyText(d *Document, n Node) string {
 	if n.KeyStart < 0 || n.KeyEnd <= n.KeyStart+1 || n.KeyEnd > len(d.Data()) {
 		return ""
 	}
-	raw := d.Data()[n.KeyStart:n.KeyEnd]
+	raw := previewToken(d.Data()[n.KeyStart:n.KeyEnd])
 	if t.unescaped {
 		return truncateClean(decodeStringString(raw), 40)
 	}
 	return truncateClean(string(raw[1:len(raw)-1]), 40)
 }
 
+// previewLimit bounds how much of a string token a row label decodes: rows
+// show at most ~100 runes, so a multi-megabyte value must not be copied (and
+// decoded) in full on every frame.
+const previewLimit = 1024
+
+// previewToken returns a string token cut to previewLimit bytes, still
+// quoted, never ending inside an escape sequence.
+func previewToken(raw []byte) []byte {
+	if len(raw) <= previewLimit {
+		return raw
+	}
+	// Walk escapes from the start so the cut never splits \n or \uXXXX.
+	cut := 1
+	for i := 1; i < previewLimit; {
+		step := 1
+		if raw[i] == '\\' {
+			step = 2
+			if i+1 < len(raw) && raw[i+1] == 'u' {
+				step = 6
+			}
+		}
+		if i+step > previewLimit {
+			break
+		}
+		i += step
+		cut = i
+	}
+	out := make([]byte, 0, cut+1)
+	out = append(out, raw[:cut]...)
+	return append(out, '"')
+}
+
 func (t *Tool) stringText(d *Document, n Node) string {
-	raw := d.Data()[n.Start:n.End]
+	raw := previewToken(d.Data()[n.Start:n.End])
 	if !t.unescaped {
 		return `"` + truncateClean(string(raw[1:len(raw)-1]), 100) + `"`
 	}

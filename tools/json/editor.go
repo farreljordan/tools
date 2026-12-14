@@ -5,6 +5,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -346,6 +347,17 @@ func (t *Tool) undoAction(gtx layout.Context, redo bool) {
 }
 
 func writeAtomic(path string, data []byte) error {
+	// Write through a symlink to its target instead of replacing the link
+	// with a regular file.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	// Keep an existing file's permissions; new files stay private (0600,
+	// what CreateTemp makes).
+	mode := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".edit-*.tmp")
 	if err != nil {
@@ -353,6 +365,10 @@ func writeAtomic(path string, data []byte) error {
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
+	if err := f.Chmod(mode); err != nil && runtime.GOOS != "windows" {
+		f.Close()
+		return err
+	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err

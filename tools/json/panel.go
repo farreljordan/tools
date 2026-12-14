@@ -30,7 +30,8 @@ func (t *Tool) detail(gtx layout.Context, env tool.Env, d *Document) {
 	tabs := []ui.Segment{
 		{Label: "Inspect", Click: &t.rightTabs[0]},
 		{Label: "Actions", Click: &t.rightTabs[1]},
-		{Label: "File", Click: &t.rightTabs[2]},
+		{Label: "Replace", Click: &t.rightTabs[2]},
+		{Label: "File", Click: &t.rightTabs[3]},
 	}
 	body := env.UI.PanelHeader(gtx, tabs, t.rightTab, &t.rightClose, ui.Key("\\"))
 	if body.Dy() <= 0 {
@@ -45,7 +46,9 @@ func (t *Tool) detail(gtx layout.Context, env tool.Env, d *Document) {
 		switch t.rightTab {
 		case 1:
 			t.actionsPanel(cgtx, env, d)
-		case 2:
+		case rightTabReplace:
+			t.rewritePanel(cgtx, env, d)
+		case 3:
 			t.filePanel(cgtx, env, d)
 		default:
 			t.inspector(cgtx, env, d)
@@ -96,6 +99,8 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 	run("a.minify", func() { t.formatJSON(false) })
 	run("a.validate", func() { t.validateNow() })
 	run("a.undo", func() { t.undoAction(gtx, false) })
+	run("a.redo", func() { t.undoAction(gtx, true) })
+	run("a.rewrite", func() { t.openRewrite(gtx) })
 	run("a.copy", func() { t.copyCurrent(gtx) })
 	run("a.copyesc", func() { t.escapeCopy(gtx) })
 	run("a.copysel", func() { t.copySelected(gtx) })
@@ -141,6 +146,7 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 		{Click: t.btn("a.pretty"), Label: "Pretty", Shortcut: ui.Key("Shift+P")},
 		{Click: t.btn("a.minify"), Label: "Minify", Shortcut: ui.Key("Shift+M")},
 		{Click: t.btn("a.validate"), Label: "Validate"},
+		{Click: t.btn("a.rewrite"), Label: "Replace / Redact…"},
 		{Click: t.btn("a.undo"), Label: "Undo", Shortcut: ui.Key("Z"), Disabled: !t.canUndo(d)},
 		{Click: t.btn("a.redo"), Label: "Redo", Shortcut: ui.Key("Shift+Z"), Disabled: !t.canRedo(d)},
 	}
@@ -370,6 +376,9 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 	t.panelList(gtx, env, []layout.Widget{node, value, structure, copyRow})
 }
 
+// valueEditLimit is the largest value the Inspect field loads for editing.
+const valueEditLimit = 64 << 10
+
 // syncValueEditor loads the selected value into the inline editor when the
 // selection changes, without clobbering text the user is typing.
 func (t *Tool) syncValueEditor(d *Document, row Row) {
@@ -385,7 +394,7 @@ func (t *Tool) syncValueEditor(d *Document, row Row) {
 		return
 	}
 	raw := d.Data()[n.Start:n.End]
-	if len(raw) > 64<<10 {
+	if len(raw) > valueEditLimit {
 		t.valueEd.SetText("")
 		return
 	}

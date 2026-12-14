@@ -114,7 +114,9 @@ func drawRow(gtx layout.Context, r *ui.Renderer, th *theme.Theme, row visualRow,
 			})
 		})
 	}
-	x := 0
+	// The body starts after the gutter; drawing it from 0 painted text and
+	// change highlights over the line numbers and +/- marks.
+	x := gutter
 	for _, seg := range row.segs {
 		if seg.changed && bg.A != 0 {
 			ui.Fill(gtx, ui.Mix(bg, mark, 0.22), image.Rect(x, 0, x+seg.w, lineH))

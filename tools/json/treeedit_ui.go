@@ -67,12 +67,32 @@ func (t *Tool) siblingKeys(d *Document, parent Node, except int) map[string]bool
 	if parent.Kind != Object {
 		return taken
 	}
-	kids, _, _ := d.EnsureChildren(parent, 1<<30)
-	for _, k := range kids {
-		if k.Start == except || k.KeyStart < 0 {
-			continue
+	// Scan the object's bytes directly: the lazy child index is capped per
+	// call and stops at blocked children, which let a duplicate key through
+	// on objects with more than a few hundred keys.
+	data := d.Data()
+	if parent.Start < 0 || parent.Start >= len(data) || data[parent.Start] != '{' {
+		return taken
+	}
+	i := skipWS(data, parent.Start+1)
+	for i < len(data) && data[i] == '"' {
+		ke := stringEnd(data, i)
+		j := skipWS(data, ke)
+		if j >= len(data) || data[j] != ':' {
+			break
 		}
-		taken[decodeStringString(d.Data()[k.KeyStart:k.KeyEnd])] = true
+		vs := skipWS(data, j+1)
+		if vs >= len(data) {
+			break
+		}
+		if vs != except {
+			taken[decodeStringString(data[i:ke])] = true
+		}
+		i = skipWS(data, valueEnd(data, vs))
+		if i >= len(data) || data[i] != ',' {
+			break
+		}
+		i = skipWS(data, i+1)
 	}
 	return taken
 }
@@ -325,6 +345,12 @@ func (t *Tool) duplicateEntry() {
 	}
 	key := ""
 	if parent.Kind == Object {
+		if n.KeyStart < 0 || n.KeyEnd > len(data) || n.KeyEnd <= n.KeyStart {
+			// Rows reached by a search jump past a large sibling list
+			// carry no key offsets.
+			t.notify("Can't duplicate this entry here · collapse and reopen its parent, or use Raw", ui.LevelInfo)
+			return
+		}
 		key = uniqueKey(decodeStringString(data[n.KeyStart:n.KeyEnd]), t.siblingKeys(d, parent, -1))
 	}
 	item, off := entry(parent.Kind, key, keySep(data, n), data[n.Start:end])

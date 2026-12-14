@@ -544,12 +544,16 @@ func (t *Tool) saveToLibrary(gtx layout.Context) {
 	if folder != libDefault {
 		target = filepath.Join(dir, folder, name+".json")
 	}
-	if _, err := os.Stat(target); err == nil && target != d.libraryPath && !t.libConfirmDel {
+	// The confirmation is for this exact target: changing the name or
+	// folder after the warning must ask again.
+	if _, err := os.Stat(target); err == nil && target != d.libraryPath && !(t.libConfirmDel && t.libConfirmTarget == target) {
 		t.libConfirmDel = true
+		t.libConfirmTarget = target
 		t.libFolderErr = name + " already exists in " + folder + " · press Save again to replace it"
 		return
 	}
 	t.libConfirmDel = false
+	t.libConfirmTarget = ""
 	if err := t.saveActiveAs(folder, name); err != nil {
 		t.libFolderErr = err.Error()
 		t.notify("Save failed: "+err.Error(), ui.LevelError)

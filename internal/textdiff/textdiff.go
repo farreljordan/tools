@@ -212,14 +212,49 @@ func InlineSegs(a, b string) (del, ins []Seg) {
 
 // UnifiedInline is Unified, but each Delete/Insert pair also carries its
 // per-character alignment so renderers can highlight exactly what changed.
+//
+// A run of deleted lines followed by a run of inserted lines is paired line
+// by line (1st with 1st, 2nd with 2nd…). Pairing only the last deleted line
+// with the first inserted one compared unrelated lines and highlighted
+// scattered characters. Lines left over in the longer run, and pairs with
+// almost nothing in common, are shown as wholly changed.
 func UnifiedInline(a, b string) []Line {
 	lines := Unified(a, b)
-	for i := 0; i+1 < len(lines); i++ {
-		if lines[i].Kind == Delete && lines[i+1].Kind == Insert {
-			del, ins := InlineSegs(lines[i].Text, lines[i+1].Text)
-			lines[i].Del = del
-			lines[i+1].Ins = ins
+	for i := 0; i < len(lines); {
+		if lines[i].Kind != Delete {
+			i++
+			continue
+		}
+		ds := i
+		for i < len(lines) && lines[i].Kind == Delete {
+			i++
+		}
+		is := i
+		for i < len(lines) && lines[i].Kind == Insert {
+			i++
+		}
+		n := min(is-ds, i-is)
+		for k := 0; k < n; k++ {
+			dl, il := &lines[ds+k], &lines[is+k]
+			del, ins := InlineSegs(dl.Text, il.Text)
+			if !similar(del, dl.Text, il.Text) {
+				continue
+			}
+			dl.Del, il.Ins = del, ins
 		}
 	}
 	return lines
+}
+
+// similar reports whether an inline alignment is worth showing: at least
+// half of the shorter line (ignoring indentation) is unchanged.
+func similar(del []Seg, a, b string) bool {
+	same := 0
+	for _, s := range del {
+		if !s.Changed {
+			same += len([]rune(strings.TrimSpace(s.Text)))
+		}
+	}
+	short := min(len([]rune(strings.TrimSpace(a))), len([]rune(strings.TrimSpace(b))))
+	return short == 0 || same*2 >= short
 }

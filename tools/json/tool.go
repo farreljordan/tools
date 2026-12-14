@@ -105,6 +105,7 @@ type Tool struct {
 	libFolderFocus      bool
 	libFolderErr        string
 	libConfirmDel       bool
+	libConfirmTarget    string // Library path a "replace?" confirmation is for
 	libNewClick         widget.Clickable
 	libDeleteClick      widget.Clickable
 	pendingLibToggle    string
@@ -179,7 +180,7 @@ type Tool struct {
 
 	rightOpen    bool
 	rightTab     int
-	rightTabs    [3]widget.Clickable
+	rightTabs    [4]widget.Clickable
 	rightList    widget.List
 	rightClose   widget.Clickable
 	defTreeClick widget.Clickable
@@ -191,13 +192,15 @@ type Tool struct {
 	detailSplit ui.Splitter
 
 	// Inline value editing in the Inspect panel (Tree mode).
-	valueEd      widget.Editor
-	ie           inlineEdit // inline key/value field in the tree
-	ieEd         widget.Editor
-	iePending    int
-	valueErr     string
-	valueFor     int // node start the editor was loaded for; -1 = none
-	valueDoc     *Document
+	valueEd   widget.Editor
+	ie        inlineEdit // inline key/value field in the tree
+	ieEd      widget.Editor
+	iePending int
+	valueErr  string
+	valueFor  int // node start the editor was loaded for; -1 = none
+	valueDoc  *Document
+	// rw is the Replace tab's form (replace text/values, redact).
+	rw           rewriteState
 	measureCache map[string]int
 
 	// startOpen shows the paste-first New tab page even when documents are
@@ -278,6 +281,7 @@ func New(initial ...string) *Tool {
 	t.renameEditor.Submit = true
 	t.libFolderEd.SingleLine = true
 	t.libFolderEd.Submit = true
+	t.rw.init()
 	for _, p := range initial {
 		if p == "" {
 			continue

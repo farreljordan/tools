@@ -1,6 +1,9 @@
 package json
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -66,5 +69,33 @@ func TestSaveEditedPastedDocThenLibrary(t *testing.T) {
 	tl.rebuild()
 	if len(tl.rows) != 4 {
 		t.Fatalf("rows = %d, want 4", len(tl.rows))
+	}
+}
+
+func TestWriteAtomicKeepsModeAndSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permissions and symlinks differ on Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.json")
+	if err := os.WriteFile(target, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(link, []byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink replaced: %v %v", st.Mode(), err)
+	}
+	b, _ := os.ReadFile(target)
+	if string(b) != `{"a":1}` {
+		t.Fatalf("target = %s", b)
+	}
+	if st, _ := os.Stat(target); st.Mode().Perm() != 0o644 {
+		t.Fatalf("mode = %v", st.Mode().Perm())
 	}
 }

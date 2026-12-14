@@ -956,3 +956,36 @@ func (r *Renderer) Switch(gtx layout.Context, label string, on, hovered bool) la
 		return layout.Dimensions{Size: rect.Size()}
 	}
 }
+
+// Dropdown draws a field-like button showing the current choice with a
+// chevron on the right; the caller opens its menu when c is clicked.
+func (r *Renderer) Dropdown(gtx layout.Context, c *widget.Clickable, label string, mono bool) layout.Dimensions {
+	th := r.Theme
+	rect := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(ControlH))
+	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hov := c.Hovered()
+		if hov {
+			pointer.CursorPointer.Add(gtx.Ops)
+		}
+		bg, border := th.Palette.Bg, th.Palette.Border
+		if hov {
+			bg = th.Palette.PanelRaised
+		}
+		Box(gtx, rect, gtx.Dp(th.RadiusSmall), bg, border)
+		CenterRow(gtx, rect, unit.Dp(10), unit.Dp(6), func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return r.LabelMax(gtx, label, th.Type.Small, th.Palette.Fg, mono, 1)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					sz := gtx.Dp(18)
+					IconDown(gtx, th.Palette.Muted, sz)
+					return layout.Dimensions{Size: image.Pt(sz, sz)}
+				}),
+			)
+		})
+		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+		semantic.LabelOp(label).Add(gtx.Ops)
+		return layout.Dimensions{Size: rect.Size()}
+	})
+}

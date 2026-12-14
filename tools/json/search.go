@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/farreljordan/tools/internal/tool"
+	"github.com/farreljordan/tools/internal/ui"
 )
 
 // PathSeg identifies one step from the document root to a node. Start is the
@@ -380,7 +381,7 @@ func (t *Tool) openPathForJump(path string) uint64 {
 
 func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hit {
 	path := Path(segs)
-	docID := d.ID
+	docID, serial := d.ID, d.Serial()
 	segsCopy := append([]PathSeg(nil), segs...)
 	off, n, isText := textHit(segs)
 	if isText {
@@ -392,6 +393,13 @@ func (t *Tool) hit(d *Document, start int, segs []PathSeg, title string) tool.Hi
 		Target: start,
 		Action: func(h tool.Host) {
 			h.SelectTool("json")
+			// Offsets belong to the bytes that were searched. After an
+			// edit (same document ID, new bytes) they would point into the
+			// middle of other values.
+			if cur, _, ok := t.docByID(docID); ok && cur.Serial() != serial {
+				t.notify("This result is out of date · the document changed since the search · search again", ui.LevelInfo)
+				return
+			}
 			if isText {
 				t.jumpText(docID, off, n)
 				return
