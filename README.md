@@ -59,7 +59,40 @@ make windows  native Windows build (fails on other hosts)
 make macos    native macOS build (fails on other hosts)
 make gates    Linux/Xvfb measurement scripts
 make shots    headless workflow + screenshots (TOOLS_SHOTS=docs/shots)
+make app      package as an app with icon: dist/Tools.app or dist\Tools.exe
+make install  package and install like any other app
+make uninstall
 ```
+
+## Install as an app
+
+Instead of double-clicking `bin/tools`, install **Tools** so it lives with your
+other apps, with its own icon (`appicon.png`). Packaging uses Gio's `gogio`,
+which the commands below install on first use.
+
+### macOS
+
+```sh
+make install
+```
+
+This builds `dist/Tools.app` and copies it to `/Applications`. Open it from
+Launchpad or Spotlight, and right-click its Dock icon → *Options → Keep in Dock*.
+Use `make install INSTALL_DIR=~/Applications` to install it for your user only.
+
+### Windows (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+This builds `dist\Tools.exe` (icon embedded, no console window) and installs it
+to `%LOCALAPPDATA%\Programs\Tools` with a Start menu shortcut. No admin rights
+are needed. Search *Tools* in Start and pin it. Add `-Desktop` for a desktop
+shortcut, or `-Uninstall` to remove it. With `make` on Windows,
+`make install` runs the same script.
+
+Re-run the install command after pulling new commits to update the app.
 
 ## JSON
 
