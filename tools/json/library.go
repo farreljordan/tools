@@ -48,7 +48,46 @@ type libRow struct {
 	path   string
 	mod    time.Time
 	size   int64
-	count  int
+	count  int // folders: files inside, including subfolders
+	// folders is how many folders a folder row holds directly; depth is
+	// the row's nesting level (0 = top).
+	folders int
+	depth   int
+}
+
+// Library folders can nest. A folder's name is its path under the library
+// directory with "/" separators ("clients/agoda"); Default is the top level.
+
+// libParent is the folder holding name, "" for a top-level folder.
+func libParent(name string) string {
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		return name[:i]
+	}
+	return ""
+}
+
+// libBase is the folder's own name, without its parents.
+func libBase(name string) string {
+	return name[strings.LastIndexByte(name, '/')+1:]
+}
+
+// libFolderDir is the folder's directory on disk.
+func libFolderDir(dir, name string) string {
+	if name == "" || isDefaultGroup(name) {
+		return dir
+	}
+	return filepath.Join(dir, filepath.FromSlash(name))
+}
+
+// sanitizeFolder cleans every segment of a folder path.
+func sanitizeFolder(name string) string {
+	var parts []string
+	for _, seg := range strings.Split(filepath.ToSlash(name), "/") {
+		if seg = sanitizeName(seg); seg != "" {
+			parts = append(parts, seg)
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 func (t *Tool) refreshLibrary() {
@@ -57,12 +96,7 @@ func (t *Tool) refreshLibrary() {
 		t.saveErr = err.Error()
 		return
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.saveErr = err.Error()
-		return
-	}
-	groups := map[string]*libGroup{}
+	groups := map[string]*libGroup{libDefault: {Name: libDefault}}
 	get := func(name string) *libGroup {
 		g := groups[name]
 		if g == nil {
@@ -71,56 +105,62 @@ func (t *Tool) refreshLibrary() {
 		}
 		return g
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			g := get(e.Name())
-			files, err := os.ReadDir(filepath.Join(dir, e.Name()))
-			if err != nil {
-				continue
-			}
-			for _, f := range files {
-				if f.IsDir() || filepath.Ext(f.Name()) != ".json" {
-					continue
-				}
-				info, err := f.Info()
-				if err != nil {
-					continue
-				}
-				g.Files = append(g.Files, libFile{
-					Name: f.Name(), Path: filepath.Join(dir, e.Name(), f.Name()),
-					Size: info.Size(), Mod: info.ModTime(),
-				})
-			}
-		}
-	}
-	root := get(libDefault)
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		info, err := e.Info()
+	err = filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
 		if err != nil {
-			continue
+			return nil
 		}
-		root.Files = append(root.Files, libFile{Name: e.Name(), Path: filepath.Join(dir, e.Name()), Size: info.Size(), Mod: info.ModTime()})
+		rel, rerr := filepath.Rel(dir, path)
+		if rerr != nil || rel == "." {
+			return nil
+		}
+		if strings.HasPrefix(e.Name(), ".") {
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if e.IsDir() {
+			get(rel)
+			return nil
+		}
+		if filepath.Ext(e.Name()) != ".json" {
+			return nil
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			return nil
+		}
+		folder := libParent(rel)
+		if folder == "" {
+			folder = libDefault
+		}
+		g := get(folder)
+		g.Files = append(g.Files, libFile{Name: e.Name(), Path: path, Size: info.Size(), Mod: info.ModTime()})
+		return nil
+	})
+	if err != nil {
+		t.saveErr = err.Error()
+		return
 	}
 	var names []string
 	for name, g := range groups {
 		sort.Slice(g.Files, func(i, j int) bool { return g.Files[i].Mod.After(g.Files[j].Mod) })
 		names = append(names, name)
 	}
-	if _, ok := groups[libDefault]; !ok {
-		groups[libDefault] = &libGroup{Name: libDefault}
-		names = append(names, libDefault)
-	}
+	// Default first, then folders in path order, so a parent always comes
+	// before its children.
 	sort.Slice(names, func(i, j int) bool {
-		if names[i] == libDefault {
-			return true
+		if names[i] == libDefault || names[j] == libDefault {
+			return names[i] == libDefault && names[j] != libDefault
 		}
-		if names[j] == libDefault {
-			return false
+		a, b := strings.Split(names[i], "/"), strings.Split(names[j], "/")
+		for k := 0; k < len(a) && k < len(b); k++ {
+			if a[k] != b[k] {
+				return a[k] < b[k]
+			}
 		}
-		return names[i] < names[j]
+		return len(a) < len(b)
 	})
 	t.libGroups = t.libGroups[:0]
 	for _, name := range names {
@@ -130,6 +170,13 @@ func (t *Tool) refreshLibrary() {
 		t.libOpen[libDefault] = true
 	}
 	t.rebuildLibRows()
+}
+
+// openLibAncestors expands every folder above name so its row is visible.
+func (t *Tool) openLibAncestors(name string) {
+	for p := libParent(name); p != ""; p = libParent(p) {
+		t.libOpen[p] = true
+	}
 }
 
 // libDefault names the Library's top level: files saved directly in the
@@ -152,18 +199,54 @@ const (
 
 func (t *Tool) rebuildLibRows() {
 	t.libRows = t.libRows[:0]
-	for _, g := range t.libGroups {
-		t.libRows = append(t.libRows, libRow{group: true, name: g.Name, count: len(g.Files)})
-		if !t.libOpen[g.Name] {
+	byName := map[string]*libGroup{}
+	kids := map[string][]string{}
+	var top []string
+	for i := range t.libGroups {
+		g := &t.libGroups[i]
+		byName[g.Name] = g
+		if g.Name == libDefault {
+			top = append(top, g.Name)
 			continue
 		}
-		if len(g.Files) == 0 {
-			t.libRows = append(t.libRows, libRow{empty: true, name: g.Name})
-			continue
+		if p := libParent(g.Name); p == "" {
+			top = append(top, g.Name)
+		} else {
+			kids[p] = append(kids[p], g.Name)
+		}
+	}
+	// total counts the files in a folder and every folder inside it.
+	var total func(name string) int
+	total = func(name string) int {
+		n := len(byName[name].Files)
+		for _, k := range kids[name] {
+			n += total(k)
+		}
+		return n
+	}
+	var emit func(name string, depth int)
+	emit = func(name string, depth int) {
+		g := byName[name]
+		if g == nil {
+			return
+		}
+		t.libRows = append(t.libRows, libRow{group: true, name: name, count: total(name), folders: len(kids[name]), depth: depth})
+		if !t.libOpen[name] {
+			return
+		}
+		if len(g.Files) == 0 && len(kids[name]) == 0 {
+			t.libRows = append(t.libRows, libRow{empty: true, name: name, depth: depth + 1})
+			return
+		}
+		for _, k := range kids[name] {
+			emit(k, depth+1)
 		}
 		for _, f := range g.Files {
-			t.libRows = append(t.libRows, libRow{name: f.Name, path: f.Path, mod: f.Mod, size: f.Size, folder: g.Name})
+			t.libRows = append(t.libRows, libRow{name: f.Name, path: f.Path, mod: f.Mod, size: f.Size, folder: name, depth: depth + 1})
 		}
+	}
+	for _, name := range top {
+		emit(name, 0)
 	}
 	if t.libSel >= len(t.libRows) {
 		t.libSel = len(t.libRows) - 1
@@ -247,6 +330,8 @@ func (t *Tool) openSaveLibrary(gtx layout.Context) {
 			}
 		}
 	}
+	t.openLibAncestors(last)
+	t.rebuildLibRows()
 	for i, r := range t.libRows {
 		if r.group && r.name == last {
 			t.libSel = i
@@ -406,14 +491,31 @@ func (t *Tool) tryCreateFolder(gtx layout.Context) {
 		t.libFolderErr = err.Error()
 		return
 	}
-	full := filepath.Join(dir, name)
-	if _, err := os.Stat(full); err == nil || isDefaultGroup(name) {
+	// The new folder goes inside the selected folder (or the folder of the
+	// selected file); at the top level when Default is selected.
+	parent := t.libTarget()
+	if isDefaultGroup(parent) {
+		parent = ""
+	}
+	if parent == "" && isDefaultGroup(name) {
 		t.libFolderErr = "A folder named " + name + " already exists"
+		return
+	}
+	if parent != "" {
+		name = parent + "/" + name
+	}
+	full := libFolderDir(dir, name)
+	if _, err := os.Stat(full); err == nil {
+		t.libFolderErr = "A folder named " + libBase(name) + " already exists here"
 		return
 	}
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		t.libFolderErr = err.Error()
 		return
+	}
+	t.openLibAncestors(name)
+	if parent != "" {
+		t.libOpen[parent] = true
 	}
 	t.libOpen[name] = true
 	t.libNewFolder = false
@@ -470,7 +572,7 @@ func (t *Tool) deleteLibSelected(gtx layout.Context) {
 			}
 		}
 	} else if r.group {
-		err = os.RemoveAll(filepath.Join(dir, r.name))
+		err = os.RemoveAll(libFolderDir(dir, r.name))
 	} else if r.path != "" {
 		err = os.Remove(r.path)
 	}
@@ -482,7 +584,8 @@ func (t *Tool) deleteLibSelected(gtx layout.Context) {
 	// An open tab of a deleted file stays open but is no longer stored.
 	t.mu.RLock()
 	for _, d := range t.docs {
-		if d.libraryPath != "" && (d.libraryPath == r.path || (r.group && d.libraryGroup == r.name)) {
+		inFolder := r.group && (d.libraryGroup == r.name || strings.HasPrefix(d.libraryGroup, r.name+"/"))
+		if d.libraryPath != "" && (d.libraryPath == r.path || inFolder) {
 			d.libraryPath, d.libraryGroup, d.modified = "", "", true
 		}
 	}
@@ -540,10 +643,7 @@ func (t *Tool) saveToLibrary(gtx layout.Context) {
 		t.libFolderErr = err.Error()
 		return
 	}
-	target := filepath.Join(dir, name+".json")
-	if folder != libDefault {
-		target = filepath.Join(dir, folder, name+".json")
-	}
+	target := filepath.Join(libFolderDir(dir, folder), name+".json")
 	// The confirmation is for this exact target: changing the name or
 	// folder after the warning must ask again.
 	if _, err := os.Stat(target); err == nil && target != d.libraryPath && !(t.libConfirmDel && t.libConfirmTarget == target) {
@@ -564,7 +664,16 @@ func (t *Tool) saveToLibrary(gtx layout.Context) {
 	t.notifySaved("Saved · " + folder + " / " + name)
 }
 
+// groupOf is the Library folder a stored file is in.
 func groupOf(path string) string {
+	if dir, err := libraryDir(); err == nil {
+		if rel, err := filepath.Rel(dir, filepath.Dir(path)); err == nil && !strings.HasPrefix(rel, "..") {
+			if rel == "." {
+				return libDefault
+			}
+			return filepath.ToSlash(rel)
+		}
+	}
 	dir := filepath.Dir(path)
 	if filepath.Base(dir) == "library" {
 		return libDefault
@@ -674,7 +783,11 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	}
 	if t.libNewFolder {
 		barH := gtx.Dp(promptH)
-		env.UI.PromptBar(gtx, image.Rect(0, yy, w, yy+barH), "New folder", "Folder name", t.libFolderErr, "Enter create   Esc cancel", &t.libFolderEd)
+		title := "New folder"
+		if parent := t.libTarget(); !isDefaultGroup(parent) {
+			title = "New folder in " + ui.Ellipsis(parent, 40)
+		}
+		env.UI.PromptBar(gtx, image.Rect(0, yy, w, yy+barH), title, "Folder name", t.libFolderErr, "Enter create   Esc cancel", &t.libFolderEd)
 		yy += barH
 	}
 
@@ -755,6 +868,9 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				what = fmt.Sprintf("all %d file(s) in %s", sel.count, sel.name)
 			} else if sel.group {
 				what = fmt.Sprintf("folder %s and its %d file(s)", sel.name, sel.count)
+				if sel.folders > 0 {
+					what = fmt.Sprintf("folder %s with its subfolders and %d file(s)", sel.name, sel.count)
+				}
 			}
 			hint, hintCol = "Delete "+what+"? This cannot be undone.", p.Error
 		}
@@ -808,8 +924,9 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 	h := gtx.Dp(unit.Dp(34))
 	w := gtx.Constraints.Max.X
 	rect := image.Rect(0, 0, w, h)
+	indent := gtx.Dp(unit.Dp(20)) * r.depth
 	if r.empty {
-		rectLayout(gtx, image.Rect(gtx.Dp(unit.Dp(46)), 0, w, h), func(gtx layout.Context) layout.Dimensions {
+		rectLayout(gtx, image.Rect(min(gtx.Dp(unit.Dp(46))+indent, w), 0, w, h), func(gtx layout.Context) layout.Dimensions {
 			return ui.AlignV(gtx, false, func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, "Empty folder", th.Type.Small, p.Faint, false)
 			})
@@ -846,7 +963,7 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 			ui.RRect(gtx, p.PanelRaised, rect, gtx.Dp(6))
 		}
 		padR := gtx.Dp(unit.Dp(12))
-		nameR := image.Rect(gtx.Dp(unit.Dp(12)), 0, w-padR-sizeW-dateW, h)
+		nameR := image.Rect(min(gtx.Dp(unit.Dp(12))+indent, w-padR-sizeW-dateW), 0, w-padR-sizeW-dateW, h)
 		rectLayout(gtx, nameR, func(gtx layout.Context) layout.Dimensions {
 			return ui.AlignV(gtx, false, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -866,9 +983,9 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						name := r.name
+						name := libBase(r.name)
 						if !r.group {
-							name = trimJSON(name)
+							name = trimJSON(r.name)
 						}
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -881,6 +998,11 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 								n := fmt.Sprintf("%d files", r.count)
 								if r.count == 1 {
 									n = "1 file"
+								}
+								if r.folders == 1 {
+									n = "1 folder · " + n
+								} else if r.folders > 1 {
+									n = fmt.Sprintf("%d folders · %s", r.folders, n)
 								}
 								return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return env.UI.Label(gtx, n, th.Type.Small, p.Faint, false)

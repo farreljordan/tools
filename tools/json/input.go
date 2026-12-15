@@ -328,18 +328,19 @@ func (t *Tool) saveActiveAs(group, name string) error {
 	if d.Size() > 64<<20 {
 		return &parseError{msg: "documents over 64MB stay at their original path"}
 	}
-	group = sanitizeName(group)
-	if group == "" || isDefaultGroup(group) {
-		group = libDefault
-	}
 	dir, err := libraryDir()
 	if err != nil {
 		return err
 	}
-	groupDir := dir
-	if group != libDefault {
-		groupDir = filepath.Join(dir, group)
+	// A folder that already exists is used as named (it may have been made
+	// outside the app, with spaces); a new one gets a clean name.
+	if !existingLibFolder(dir, group) {
+		group = sanitizeFolder(group)
 	}
+	if group == "" || isDefaultGroup(group) {
+		group = libDefault
+	}
+	groupDir := libFolderDir(dir, group)
 	if err := os.MkdirAll(groupDir, 0o755); err != nil {
 		return err
 	}
@@ -428,6 +429,21 @@ func suggestName(d *Document) string {
 		base = "json-" + time.Now().Format("2006-01-02-1504")
 	}
 	return sanitizeName(base)
+}
+
+// existingLibFolder reports whether group names a folder that exists inside
+// the library (never outside it).
+func existingLibFolder(dir, group string) bool {
+	if group == "" || isDefaultGroup(group) {
+		return false
+	}
+	for _, seg := range strings.Split(group, "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `\:`) {
+			return false
+		}
+	}
+	st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(group)))
+	return err == nil && st.IsDir()
 }
 
 func sanitizeName(s string) string {

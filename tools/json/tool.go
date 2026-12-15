@@ -165,9 +165,13 @@ type Tool struct {
 	findDone      bool
 	treeQuery     string // query highlighted in Tree this frame
 	hlQuery       string // lower-case query of the last search jump, highlighted in Tree
-	findPrev      widget.Clickable
-	findNext      widget.Clickable
-	findClose     widget.Clickable
+	// findTabs keeps each tab's find bar (open, query) so switching tabs
+	// shows that tab's own search; findTabID is the tab the bar shows now.
+	findTabs  map[uint64]findTab
+	findTabID uint64
+	findPrev  widget.Clickable
+	findNext  widget.Clickable
+	findClose widget.Clickable
 
 	unescaped  bool
 	openBar    bool
@@ -393,6 +397,7 @@ func (t *Tool) closeDoc(i int) {
 		return
 	}
 	d := t.docs[i]
+	delete(t.findTabs, d.ID)
 	t.docs = append(t.docs[:i], t.docs[i+1:]...)
 	if len(t.docs) == 0 {
 		t.active = 0

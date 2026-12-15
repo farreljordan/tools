@@ -70,6 +70,7 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 		t.handleKeys(gtx)
 	}
 	t.rebuild()
+	t.syncFindTab(gtx)
 	d := t.Active()
 	if d != nil {
 		t.escapedSrc = d.EscapedSource() != nil

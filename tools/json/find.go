@@ -17,6 +17,61 @@ import (
 	"github.com/farreljordan/tools/internal/ui"
 )
 
+// findTab is one tab's find bar.
+type findTab struct {
+	open  bool
+	query string
+}
+
+// syncFindTab swaps the find bar when the active tab changes, whatever
+// changed it (tab click, Cmd+1…9, a search jump, closing a tab): the old tab's
+// bar is remembered and the new tab gets its own, searched again on its own
+// bytes. A tab that never searched starts with the bar closed and empty.
+func (t *Tool) syncFindTab(gtx layout.Context) {
+	var id uint64
+	d := t.Active()
+	if d != nil && !t.startOpen {
+		id = d.ID
+	}
+	if id == t.findTabID {
+		return
+	}
+	if t.findTabs == nil {
+		t.findTabs = map[uint64]findTab{}
+	}
+	if _, _, open := t.docByID(t.findTabID); open && t.findTabID != 0 {
+		t.findTabs[t.findTabID] = findTab{open: t.findOpen, query: t.findEditor.Text()}
+	}
+	t.findTabID = id
+	st := t.findTabs[id]
+	wasOpen := t.findOpen
+	t.cancelFind()
+	t.findMu.Lock()
+	t.findHits = nil
+	t.findQuery = ""
+	t.findSel, t.findCur, t.findTextCount = 0, 0, 0
+	t.findDone = true
+	t.findMu.Unlock()
+	t.hlQuery = ""
+	t.matchSel = [2]int{}
+	t.findEditor.SetText(st.query)
+	t.findOpen = id != 0 && st.open
+	t.findFocus = false
+	if t.findOpen && st.query != "" {
+		if t.rawView && t.rawDocID != d.ID {
+			t.loadRawBuffer(d)
+		}
+		t.startFind(gtx)
+	}
+	if wasOpen != t.findOpen && t.host != nil {
+		t.host.CaptureKeyboard(t.findOpen || t.rawView && t.editing)
+	}
+	if !t.findOpen && wasOpen {
+		gtx.Execute(key.FocusCmd{})
+	}
+	t.invalidate()
+}
+
 func (t *Tool) openFind(gtx layout.Context) {
 	t.findOpen = true
 	t.findFocus = true

@@ -148,14 +148,20 @@ Saved documents live in the in-app Library. **Default** is the top level; it
 was called **Root** before. Folders show file counts, files show size and a
 friendly date, and empty folders/Libraries have their own state. The dialog
 supports **New folder**, two-step **Delete**, double-click/Enter to open, and a
-save dialog with name + folder and a replace confirmation. Rename/Delete only
+save dialog with name + folder and a replace confirmation. Folders can nest:
+**New folder** (or `N`) creates the folder inside the selected folder (or the
+folder of the selected file), at the top level when Default is selected.
+Subfolders show indented under their parent, and a folder's count includes
+everything inside it. Deleting a folder deletes its subfolders too. Rename/Delete only
 touch Library documents, never files opened from disk.
 
 ![Library](docs/screenshot-library.png)
 
 ### Search
 
-`Cmd/Ctrl+F` finds in the active document; `Cmd/Ctrl+K` searches all open
+`Cmd/Ctrl+F` finds in the active document. Each tab keeps its own find bar:
+switching tabs shows that tab's search (a tab that never searched starts with
+the bar closed), and switching back restores it. `Cmd/Ctrl+K` searches all open
 documents and every JSON file in the Library. Search jumps expand the path in
 Tree and select the match in Raw, even if the document is invalid (plain-text
 fallback). Only the matched text is highlighted. The find bar shows the current
