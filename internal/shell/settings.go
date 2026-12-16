@@ -20,6 +20,7 @@ import (
 	"github.com/farreljordan/tools/internal/theme"
 	"github.com/farreljordan/tools/internal/tool"
 	"github.com/farreljordan/tools/internal/ui"
+	"github.com/farreljordan/tools/internal/version"
 )
 
 // The Settings page belongs to the shell. It shows the shell's own settings
@@ -120,6 +121,7 @@ func (a *App) settingsSections() []settingsSection {
 			return a.ui.Button(gtx, c, ui.ButtonStyle{Label: "Customize…", Compact: true})
 		})
 	}}}
+	secs = append(secs, settingsSection{id: "updates", title: "Updates", items: a.updateSettings(), extra: a.updatesSection})
 	secs = append(secs, settingsSection{id: "logs", title: "Diagnostics", extra: a.logsSection})
 	for _, t := range a.reg.Tools() {
 		if c, ok := t.(tool.Configurable); ok {
@@ -285,8 +287,8 @@ func (a *App) logsSection(gtx layout.Context) layout.Dimensions {
 		a.Notify("Copied log path", ui.LevelSuccess)
 	}
 	for diagBtn.Clicked(gtx) {
-		diag := fmt.Sprintf("tools diagnostics\nOS: %s/%s\nGo: %s\nTheme: %s\nText: %d%%\nPxPerDp: %.3f\nLog: %s\n",
-			runtime.GOOS, runtime.GOARCH, runtime.Version(), a.mode, int(math.Round(a.fontScale*100)), a.lastPxPerDp, logPath)
+		diag := fmt.Sprintf("tools diagnostics\nVersion: %s\nOS: %s/%s\nGo: %s\nTheme: %s\nText: %d%%\nPxPerDp: %.3f\nLog: %s\n",
+			version.Current(), runtime.GOOS, runtime.GOARCH, runtime.Version(), a.mode, int(math.Round(a.fontScale*100)), a.lastPxPerDp, logPath)
 		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(diag))})
 		a.Notify("Copied diagnostics", ui.LevelSuccess)
 	}

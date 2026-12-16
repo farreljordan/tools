@@ -62,6 +62,7 @@ make shots    headless workflow + screenshots (TOOLS_SHOTS=docs/shots)
 make app      package as an app with icon: dist/Tools.app or dist\Tools.exe
 make install  package and install like any other app
 make uninstall
+make package  build the release asset (dist/Tools-macos-<arch>.zip)
 ```
 
 ## Install as an app
@@ -92,7 +93,63 @@ are needed. Search *Tools* in Start and pin it. Add `-Desktop` for a desktop
 shortcut, or `-Uninstall` to remove it. With `make` on Windows,
 `make install` runs the same script.
 
-Re-run the install command after pulling new commits to update the app.
+Installing from a checkout builds the version tagged on `HEAD`, or `dev` when
+the commit has no `vX.Y.Z` tag. Dev builds never offer updates; re-run the
+install command after pulling to refresh them.
+
+## Updates
+
+Release builds check
+[GitHub Releases](https://github.com/farreljordan/tools/releases) for a newer
+version 5 seconds after start and then once a day. When one is out, a toast
+says so and **Settings → Updates** offers **Install and restart**. That
+downloads this computer's file, checks it against the release's
+`checksums.txt`, swaps it in place of the running app and restarts:
+
+- **macOS** replaces the `Tools.app` you are running (it must be the installed
+  bundle, not `bin/tools`, and its folder must be writable).
+- **Windows** renames the running `Tools.exe` to `Tools.exe.old`, puts the new
+  one in its place and deletes the old one on the next start.
+
+Turn off *Check for updates automatically* in Settings to stop the background
+checks; **Check now** still works. Set `TOOLS_NO_UPDATE_CHECK=1` to disable
+checks entirely, or `TOOLS_UPDATE_URL` to point at a test server that answers
+like GitHub's `releases/latest` API.
+
+## Releasing
+
+Pushing to `main` does not ship anything. A release is a version tag:
+
+```sh
+git tag v1.2.0
+```
+
+```sh
+git push origin v1.2.0
+```
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the
+tests, builds on macOS and Windows runners, and publishes a GitHub Release
+(notes generated from the commits) with:
+
+```text
+Tools-macos-arm64.zip    Tools-macos-amd64.zip
+Tools-windows-amd64.exe  Tools-windows-arm64.exe
+checksums.txt
+```
+
+Installed apps pick it up on their next check. Use
+[semantic versions](https://semver.org): `v1.2.1` for fixes, `v1.3.0` for
+features, `v2.0.0` for breaking changes. A tag with a suffix such as
+`v1.3.0-rc.1` is published as a pre-release, which apps do not update to.
+
+To build a release asset locally: `make package VERSION=v1.2.0` (macOS) or
+`scripts\install-windows.ps1 -BuildOnly -Release -Version v1.2.0` (Windows).
+
+The builds are not code-signed. Updates installed from the app are not
+flagged as downloads, so they open without warnings; the first copy someone
+downloads in a browser gets the usual Gatekeeper or SmartScreen prompt
+(macOS: right-click → *Open*; Windows: *More info → Run anyway*).
 
 ## JSON
 

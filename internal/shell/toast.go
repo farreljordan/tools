@@ -40,6 +40,12 @@ func toastTTL(l ui.Level) time.Duration {
 // Notify implements tool.Host. Repeating the newest message refreshes it
 // instead of stacking duplicates.
 func (a *App) Notify(msg string, level ui.Level) {
+	a.notifyFor(msg, level, toastTTL(level))
+}
+
+// notifyFor shows a toast for ttl (longer for messages worth reading, such
+// as an available update).
+func (a *App) notifyFor(msg string, level ui.Level, ttl time.Duration) {
 	if msg == "" {
 		return
 	}
@@ -52,7 +58,6 @@ func (a *App) Notify(msg string, level ui.Level) {
 		slog.Info("ui", "message", msg)
 	}
 	now := time.Now()
-	ttl := toastTTL(level)
 	a.toasts.mu.Lock()
 	if n := len(a.toasts.items); n > 0 && a.toasts.items[n-1].msg == msg {
 		a.toasts.items[n-1].at = now

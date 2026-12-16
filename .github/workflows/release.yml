@@ -1,0 +1,88 @@
+# Push a version tag to publish a release the installed apps update to:
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#
+# Builds on real macOS and Windows runners (the Makefile has no cross-compile
+# promise), then creates the GitHub Release with the assets the in-app
+# updater looks for (internal/update):
+#
+#   Tools-macos-arm64.zip  Tools-macos-amd64.zip
+#   Tools-windows-amd64.exe  Tools-windows-arm64.exe
+#   checksums.txt          (sha256, verified before installing)
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Package
+        run: |
+          make package VERSION="$GITHUB_REF_NAME" ARCH=arm64
+          make package VERSION="$GITHUB_REF_NAME" ARCH=amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/Tools-macos-*.zip
+          if-no-files-found: error
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Package
+        shell: powershell
+        run: |
+          .\scripts\install-windows.ps1 -BuildOnly -Release -Version $env:GITHUB_REF_NAME -Arch amd64
+          .\scripts\install-windows.ps1 -BuildOnly -Release -Version $env:GITHUB_REF_NAME -Arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Tools-windows-*.exe
+          if-no-files-found: error
+
+  release:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum Tools-* > checksums.txt && cat checksums.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--generate-notes --title "$GITHUB_REF_NAME")
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" "${flags[@]}"

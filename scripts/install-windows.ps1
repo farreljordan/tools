@@ -13,12 +13,19 @@
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Desktop
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
+  powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly -Release -Arch arm64
+
+  The version comes from the vX.Y.Z git tag on HEAD (else "dev", which never
+  offers updates). -Release also writes dist\Tools-windows-<arch>.exe, the
+  asset name the in-app updater downloads from a GitHub Release.
 #>
 param(
     [switch]$BuildOnly,   # only build dist\Tools.exe
     [switch]$Desktop,     # also put a shortcut on the desktop
     [switch]$Uninstall,   # remove the installed app and its shortcuts
-    [string]$Version = "1.0.0.1"
+    [switch]$Release,     # also write dist\Tools-windows-<arch>.exe
+    [string]$Version = "",  # vX.Y.Z; default: the v* tag on HEAD, else "dev"
+    [string]$Arch = ""      # amd64 or arm64; default: go env GOARCH
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,20 +64,35 @@ if (-not (Test-Path $Gogio)) {
     if ($LASTEXITCODE -ne 0) { throw "go install gogio failed" }
 }
 
-$Arch = go env GOARCH
+if (-not $Arch) { $Arch = go env GOARCH }
+if (-not $Version) {
+    $tags = @(git -C $RepoRoot tag --points-at HEAD --list "v*" --sort=-v:refname 2>$null)
+    $Version = if ($tags.Count -gt 0 -and $tags[0]) { $tags[0] } else { "dev" }
+}
+# gogio wants major.minor.patch.build: drop the "v" and any -prerelease part.
+$GogioVersion = "0.0.0.1"
+if ($Version -match '^v(\d+\.\d+\.\d+)') { $GogioVersion = "$($Matches[1]).1" }
+$VersionLdflags = "-X github.com/farreljordan/tools/internal/version.Version=$Version"
+
 $Dist = Join-Path $RepoRoot "dist"
 $Exe  = Join-Path $Dist "$AppName.exe"
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
 Push-Location $RepoRoot
 try {
-    Write-Host "Building $Exe ($Arch)..."
-    & $Gogio -target windows -arch $Arch -version $Version -o $Exe .
+    Write-Host "Building $Exe ($Version, $Arch)..."
+    & $Gogio -target windows -arch $Arch -version $GogioVersion -ldflags $VersionLdflags -o $Exe .
     if ($LASTEXITCODE -ne 0) { throw "gogio build failed" }
 } finally {
     # gogio leaves its resource file (icon + manifest) in the package folder.
     Get-ChildItem -Path $RepoRoot -Filter "*_windows_*.syso" | Remove-Item -Force
     Pop-Location
+}
+
+if ($Release) {
+    $Asset = Join-Path $Dist "$AppName-windows-$Arch.exe"
+    Copy-Item $Exe $Asset -Force
+    Write-Host "Release asset $Asset"
 }
 
 if ($BuildOnly) {

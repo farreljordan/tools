@@ -33,6 +33,8 @@ type Settings struct {
 	Base64Wrap        bool `json:"base64_wrap,omitempty"`
 	Base64LineNumbers bool `json:"base64_line_numbers,omitempty"`
 	Base64PanelWidth  int  `json:"base64_panel_width,omitempty"`
+	// UpdateCheckOff is stored inverted so automatic update checks default on.
+	UpdateCheckOff bool `json:"update_check_off,omitempty"`
 }
 
 // Dir returns the app's config folder. TOOLS_CONFIG_DIR overrides it, which

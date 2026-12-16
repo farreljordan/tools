@@ -85,6 +85,7 @@ type App struct {
 
 	search searchState
 	toasts toasts
+	upd    updater
 
 	frames   []time.Duration
 	lastDraw time.Time
@@ -129,6 +130,7 @@ func Run(reg *tool.Registry) error {
 		)
 		a.win = w
 		a.startMetrics()
+		a.startUpdates()
 		a.startIdleTrimmer()
 		errc <- a.loop(w)
 	}()
@@ -159,6 +161,7 @@ func newApp(reg *tool.Registry) *App {
 			a.railWidth = min(max(p.RailWidth, 170), 360)
 		}
 		a.railCollapsed = p.RailCollapsed
+		a.upd.autoOff = p.UpdateCheckOff
 		for _, id := range p.ToolHidden {
 			a.hidden[id] = true
 		}
@@ -301,6 +304,9 @@ func (a *App) savePrefs() {
 	p.Theme = a.mode.String()
 	p.RailWidth = a.railWidth
 	p.RailCollapsed = a.railCollapsed
+	a.upd.mu.Lock()
+	p.UpdateCheckOff = a.upd.autoOff
+	a.upd.mu.Unlock()
 	p.FontScale = int(a.fontScale*100 + 0.5)
 	p.IndentWidth = ui.IndentWidth()
 	p.ToolOrder = append([]string(nil), a.order...)
