@@ -40,6 +40,8 @@ var (
 	IconSwap        = mdIcon(mustIcon(icons.ActionSwapHoriz))
 	IconClear       = mdIcon(mustIcon(icons.ContentDeleteSweep))
 	IconImage       = mdIcon(mustIcon(icons.ImageImage))
+	IconVisible     = mdIcon(mustIcon(icons.ActionVisibility))
+	IconHidden      = mdIcon(mustIcon(icons.ActionVisibilityOff))
 	IconUpdate      = mdIcon(mustIcon(icons.ActionSystemUpdateAlt))
 	// IconPanelRight / IconPanelLeft: a window with a side pane, filled when
 	// the pane is shown (the convention in VS Code and macOS apps).

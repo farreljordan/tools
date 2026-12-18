@@ -164,7 +164,7 @@ func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	file := []ui.GridItem{
 		{Click: t.btn("a.save"), Label: "Save", Shortcut: ui.Key("S")},
-		{Click: t.btn("a.saveas"), Label: "Save as…"},
+		{Click: t.btn("a.saveas"), Label: "Save to Library…"},
 		{Click: t.btn("a.rename"), Label: "Rename", Shortcut: "F2"},
 		{Click: t.btn("a.library"), Label: "Library", Shortcut: ui.Key("L")},
 		{Click: t.btn("a.newtab"), Label: "New tab", Shortcut: ui.Key("T")},
@@ -376,8 +376,10 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 	t.panelList(gtx, env, []layout.Widget{node, value, structure, copyRow})
 }
 
-// valueEditLimit is the largest value the Inspect field loads for editing.
-const valueEditLimit = 64 << 10
+// valueEditLimit is the largest value the Inspect field and the tree's
+// inline editor load: they are single text fields that lay out the whole
+// value. Larger values are edited in Raw (up to rawLimit).
+const valueEditLimit = 1 << 20
 
 // syncValueEditor loads the selected value into the inline editor when the
 // selection changes, without clobbering text the user is typing.
@@ -441,7 +443,13 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 		t.saveAction(gtx)
 	}
 	for t.btn("f.library").Clicked(gtx) {
-		t.openLibrary(gtx)
+		if d.diskPath != "" {
+			// A file opened from disk: put a copy in the Library. The tab
+			// then edits that copy; the original file is left alone.
+			t.startSave(gtx)
+		} else {
+			t.openLibrary(gtx)
+		}
 	}
 	info := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -476,7 +484,11 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-						return env.UI.ActionRow(gtx, t.btn("f.library"), "Library", "", ui.BtnSecondary)
+						label := "Library"
+						if d.diskPath != "" {
+							label = "Save to Library"
+						}
+						return env.UI.ActionRow(gtx, t.btn("f.library"), label, "", ui.BtnSecondary)
 					}),
 				)
 			}),

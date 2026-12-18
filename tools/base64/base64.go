@@ -67,7 +67,21 @@ type Tool struct {
 	imageData []byte
 	img       image.Image
 	imgOp     paint.ImageOp
+	// loading delivers an image read and decoded on a background goroutine,
+	// so a large image never freezes the window.
+	loading <-chan imageLoad
 }
+
+type imageLoad struct {
+	path string
+	data []byte
+	img  image.Image
+	err  string
+}
+
+// maxImage is the largest image Encode accepts: its Base64 text (a third
+// larger) goes into the output text box, which holds the whole text.
+const maxImage = 32 << 20
 
 func New() tool.Tool {
 	t := &Tool{urlSafe: true, rightOpen: true, panelW: 260, state: "Ready", stateLvl: ui.LevelInfo}
@@ -129,6 +143,7 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 		t.host.CaptureTab(env.Active && !t.imgBar)
 	}
 	t.keys(gtx)
+	t.loadResult(gtx)
 	if env.Active && !t.imgBar && !gtx.Focused(&t.in.Editor) && !gtx.Focused(&t.out.Editor) {
 		gtx.Execute(key.FocusCmd{Tag: &t.in.Editor})
 	}
@@ -595,7 +610,7 @@ func (t *Tool) swap() {
 
 func (t *Tool) tryLoadImage(gtx layout.Context) {
 	path := strings.TrimSpace(t.imgEditor.Text())
-	if path == "" {
+	if path == "" || t.loading != nil {
 		return
 	}
 	info, err := os.Stat(path)
@@ -603,30 +618,64 @@ func (t *Tool) tryLoadImage(gtx layout.Context) {
 		t.imgErr = err.Error()
 		return
 	}
-	if info.Size() > 32<<20 {
-		t.imgErr = "Image is larger than 32MB"
+	if info.Size() > maxImage {
+		t.imgErr = fmt.Sprintf("Image is %s · its Base64 text would be too large for the output box (images up to %s)", formatBytes(int(info.Size())), formatBytes(maxImage))
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.imgErr = err.Error()
+	ch := make(chan imageLoad, 1)
+	t.loading = ch
+	t.imgErr = ""
+	t.setState("Loading image…", ui.LevelInfo)
+	host := t.host
+	go func() {
+		res := imageLoad{path: path}
+		data, err := os.ReadFile(path)
+		switch {
+		case err != nil:
+			res.err = err.Error()
+		default:
+			img, _, err := image.Decode(bytes.NewReader(data))
+			if err != nil {
+				res.err = "Not a supported image"
+			} else {
+				res.data, res.img = data, img
+			}
+		}
+		ch <- res
+		if host != nil {
+			host.Invalidate()
+		}
+	}()
+}
+
+// loadResult applies a finished background image load.
+func (t *Tool) loadResult(gtx layout.Context) {
+	if t.loading == nil {
 		return
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		t.imgErr = "Not a supported image"
+	var res imageLoad
+	select {
+	case res = <-t.loading:
+		t.loading = nil
+	default:
 		return
 	}
+	if res.err != "" {
+		t.imgErr = res.err
+		t.setState("Ready", ui.LevelInfo)
+		return
+	}
+	data, img := res.data, res.img
 	t.imageData = data
 	t.imageMime = http.DetectContentType(data)
-	t.imageName = fmt.Sprintf("%s · %dx%d · %s", filepath.Base(path), img.Bounds().Dx(), img.Bounds().Dy(), formatBytes(len(data)))
+	t.imageName = fmt.Sprintf("%s · %dx%d · %s", filepath.Base(res.path), img.Bounds().Dx(), img.Bounds().Dy(), formatBytes(len(data)))
 	t.img = img
 	t.imgOp = paint.NewImageOp(img)
 	t.imgEditor.SetText("")
 	t.closeImageBar(gtx)
 	t.in.SetText("")
 	t.setState("Image loaded · Encode to convert", ui.LevelInfo)
-	t.notify("Loaded "+filepath.Base(path)+" · Encode to convert", ui.LevelSuccess)
+	t.notify("Loaded "+filepath.Base(res.path)+" · Encode to convert", ui.LevelSuccess)
 }
 
 func wrap76(s string) string {

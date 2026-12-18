@@ -71,7 +71,7 @@ func (t *Tool) menuItems() []menuAction {
 		menuAction{label: "Copy as escaped string", run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
 		h("FILE"),
 		menuAction{label: "Save", hint: ui.Key("S"), run: func(gtx layout.Context) { t.saveAction(gtx) }},
-		menuAction{label: "Save as…", hint: ui.Key("Shift+S"), run: func(gtx layout.Context) { t.startSave(gtx) }},
+		menuAction{label: "Save to Library…", hint: ui.Key("Shift+S"), run: func(gtx layout.Context) { t.startSave(gtx) }},
 		menuAction{label: "Rename…", hint: "F2", run: func(gtx layout.Context) { t.startRename(gtx) }},
 		menuAction{label: "Library", hint: ui.Key("L"), run: func(gtx layout.Context) { t.openLibrary(gtx) }},
 		menuAction{label: "New tab", hint: ui.Key("T"), run: func(gtx layout.Context) { t.openStart(gtx) }},
@@ -355,7 +355,8 @@ func (t *Tool) tryRename(gtx layout.Context) {
 // document again from there, keeping its place, state and history.
 func (t *Tool) reopenAt(d *Document, move func() (string, error)) (*Document, error) {
 	label, group, libPath, disk := d.label, d.libraryGroup, d.libraryPath, d.diskPath
-	esc, hist, mod := d.escapedSource, d.history, d.modified
+	esc, hist, mod := d.escapedSource, retainAll(d.history), d.modified
+	defer releaseAll(hist)
 	escView, escAt := d.escapedView, d.escapeAt
 	d.cacheMu.Lock()
 	expanded := make(map[int]bool, len(d.expanded))
@@ -374,7 +375,7 @@ func (t *Tool) reopenAt(d *Document, move func() (string, error)) (*Document, er
 	}
 	nd.Name = d.Name
 	nd.label, nd.libraryGroup, nd.libraryPath, nd.diskPath = label, group, libPath, disk
-	nd.escapedSource, nd.history, nd.modified = esc, hist, mod
+	nd.escapedSource, nd.history, nd.modified = esc, retainAll(hist), mod
 	nd.escapedView, nd.escapeAt = escView, escAt
 	for k, v := range expanded {
 		nd.expanded[k] = v
@@ -449,14 +450,14 @@ func (t *Tool) copyAll(gtx layout.Context) {
 	switch {
 	case t.editing:
 		s = t.rawArea.Editor.Text()
-	case d.escapedView && d.Size() <= transformLimit:
+	case d.escapedView:
 		out, _ := escapeString(d.Data())
 		s = string(out)
 	default:
 		s = string(d.Data())
 	}
-	if len(s) > 32<<20 {
-		t.setNotice("Copy all is limited to 32MB", true)
+	if len(s) > clipboardLimit {
+		t.setNotice(clipboardTooBig, true)
 		return
 	}
 	t.writeClipboard(gtx, s)
@@ -547,8 +548,8 @@ func (t *Tool) escapeCopy(gtx layout.Context) {
 	if src == "" {
 		return
 	}
-	if len(src) > 16<<20 {
-		t.setNotice("Copy as escaped string is limited to 16MB", true)
+	if len(src) > clipboardLimit {
+		t.setNotice(clipboardTooBig, true)
 		return
 	}
 	out, err := escapeString([]byte(src))
@@ -571,7 +572,7 @@ func (t *Tool) unescapeToNew(gtx layout.Context) {
 		return
 	}
 	if len(src) > pasteLimit {
-		t.setNotice("Unescape is limited to 128MB", true)
+		t.setNotice(clipboardTooBig, true)
 		return
 	}
 	payload, _, wasEscaped := normalizePaste([]byte(src))

@@ -58,9 +58,12 @@ func TestEscapeIsAViewThatKeepsJSON(t *testing.T) {
 	if d := tl.Active(); !d.escapedView || !strings.Contains(string(d.Data()), "\n  ") {
 		t.Fatalf("pretty while escaped: view=%v data=%s", d.escapedView, d.Data())
 	}
+	// Raw is refreshed when it is opened (it is not kept loaded in Tree).
+	tl.setRawView(gtx, true)
 	if got := tl.rawArea.Editor.Text(); !strings.HasPrefix(got, `"{\n  \"a\"`) {
 		t.Fatalf("Raw after pretty = %s", got)
 	}
+	tl.setRawView(gtx, false)
 	// Undo the pretty, then undo the escape itself.
 	tl.undoTransform(gtx)
 	tl.closeRetired()
@@ -465,7 +468,11 @@ func TestDiffUsesSharedLinesAndCaches(t *testing.T) {
 	d := tl.Active()
 	// Two changed lines plus an added line, in pretty-printed form. Assigning
 	// the slices directly keeps the test independent of the Raw editor.
-	d.base = []byte("{\n  \"a\": 1,\n  \"b\": 2\n}")
+	base, err := writeSnapshot([]byte("{\n  \"a\": 1,\n  \"b\": 2\n}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.base = &lazyMap{snap: base}
 	d.data = []byte("{\n  \"a\": 10,\n  \"b\": 2,\n  \"c\": 3\n}")
 	d.Touch()
 	lines := tl.computeDiff()

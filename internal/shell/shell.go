@@ -66,15 +66,12 @@ type App struct {
 	fontUp        widget.Clickable
 	railSplit     ui.Splitter
 
-	customizeOpen  bool
-	settings       settingsPage
-	settingsClick  widget.Clickable
-	updateClick    widget.Clickable
-	customizeSel   int
-	custRow        []widget.Clickable
-	custUp         []widget.Clickable
-	custDown       []widget.Clickable
-	customizeScrim ui.Scrim
+	customizeOpen bool
+	settings      settingsPage
+	settingsClick widget.Clickable
+	updateClick   widget.Clickable
+	customizeSel  int
+	edit          railEdit
 
 	collapseClick  widget.Clickable
 	customizeClick widget.Clickable
@@ -105,9 +102,16 @@ type App struct {
 	tabCaptured bool
 }
 
-// Run creates the window and blocks until it closes. It must be called on a
-// goroutine while app.Main owns the main OS thread.
-func Run(reg *tool.Registry) error {
+// Run creates the window and hands the main OS thread to Gio (app.Main), so
+// call it from main. It only returns early, with an error, when it cannot
+// start.
+//
+// Gio's app.Main never returns, so closing the window would otherwise leave
+// the process running with no window (and an in-app update would leave the
+// old copy alive next to the new one). When the window is gone, Run calls
+// exit with the loop's result; exit must end the process (main flushes the
+// log, then calls os.Exit).
+func Run(reg *tool.Registry, exit func(error)) error {
 	if reg.Len() == 0 {
 		return fmt.Errorf("shell: no tools registered")
 	}
@@ -120,7 +124,6 @@ func Run(reg *tool.Registry) error {
 			winSize = image.Pt(w, h)
 		}
 	}
-	errc := make(chan error, 1)
 	go func() {
 		w := new(app.Window)
 		w.Option(
@@ -133,10 +136,10 @@ func Run(reg *tool.Registry) error {
 		a.startMetrics()
 		a.startUpdates()
 		a.startIdleTrimmer()
-		errc <- a.loop(w)
+		exit(a.loop(w))
 	}()
 	app.Main()
-	return <-errc
+	return nil
 }
 
 func newApp(reg *tool.Registry) *App {
@@ -421,9 +424,6 @@ func (a *App) layout(gtx layout.Context) {
 	if a.search.open {
 		a.search.palette(gtx, a)
 	}
-	if a.customizeOpen {
-		a.customizeOverlay(gtx)
-	}
 	a.drawToasts(gtx)
 }
 
@@ -580,6 +580,12 @@ func (a *App) searchButton(gtx layout.Context) layout.Dimensions {
 
 func (a *App) toolList(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min.Y = 0
+	if a.customizeOpen {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(a.editHeader),
+			layout.Rigid(a.editList),
+		)
+	}
 	var children []layout.FlexChild
 	if !a.railCollapsed {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -679,8 +685,11 @@ func (a *App) railFooter(gtx layout.Context) layout.Dimensions {
 		a.toggleTheme()
 	}
 	for a.customizeClick.Clicked(gtx) {
-		a.customizeOpen = true
-		a.customizeSel = 0
+		if a.customizeOpen {
+			a.closeCustomize()
+		} else {
+			a.startCustomize()
+		}
 	}
 	for a.settingsClick.Clicked(gtx) {
 		if a.settings.open {

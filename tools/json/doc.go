@@ -39,6 +39,7 @@ type Document struct {
 	caches   map[int]*childrenCache
 	expanded map[int]bool
 	cached   int
+	trimAt   int // next trim threshold after a scan that could not get under the cap
 	parseErr error
 	// valState tracks the full syntax check of files over validateLimit,
 	// which runs in the background (see checkInBackground).
@@ -58,10 +59,15 @@ type Document struct {
 	focusKey      map[int]string
 
 	// modified is true after an in-app transform or edit that has not been
-	// saved yet. history keeps earlier versions (bounded) for Undo.
+	// saved yet. history keeps earlier versions for Undo and future the
+	// undone ones for Redo, as version files on disk (versions.go). Each
+	// Document holds its own references.
 	modified bool
-	history  [][]byte
-	future   [][]byte
+	history  []*snapshot
+	future   []*snapshot
+	// snap is the version file this document is mapped from, when it is one
+	// (after Undo/Redo, or once its temp file became a version).
+	snap *snapshot
 	// escapedView shows the document as one escaped JSON string in Raw and
 	// Copy, while the bytes stay JSON so Tree, Pretty, Minify and search keep
 	// working. escapeAt is len(history) when it was turned on, so Undo can
@@ -71,7 +77,7 @@ type Document struct {
 	// base is the clean snapshot for Diff: nil until the first edit, then a
 	// copy of the bytes as they were before the first unsaved change. Saving
 	// clears it again.
-	base []byte
+	base *lazyMap
 	// diskPath is the user's own file when the document was opened from disk;
 	// Save writes back there instead of asking for a Library folder.
 	diskPath string
@@ -278,9 +284,19 @@ func (d *Document) EscapedSource() []byte { return d.escapedSource }
 // nothing until something changes.
 func (d *Document) Base() []byte {
 	if d.base != nil {
-		return d.base
+		if b := d.base.bytes(); b != nil {
+			return b
+		}
 	}
 	return d.data
+}
+
+// clearBase makes the current bytes the clean point (after a save).
+func (d *Document) clearBase() {
+	if d.base != nil {
+		d.base.close()
+		d.base = nil
+	}
 }
 
 // Serial identifies this Document instance; it is never reused, even when a
@@ -351,6 +367,12 @@ func (d *Document) unmap() {
 	if d.tempPath != "" {
 		_ = os.Remove(d.tempPath)
 	}
+	d.snap.release()
+	d.snap = nil
+	d.clearBase()
+	releaseAll(d.history)
+	releaseAll(d.future)
+	d.history, d.future = nil, nil
 }
 
 // Close drops the owner reference. The map is unmapped when background
@@ -605,18 +627,28 @@ func (d *Document) ChildEnd(parent Node) int {
 	return 0
 }
 
+// trimLocked evicts child indexes of folded containers once the cache holds
+// more than maxCachedChildren nodes. It evicts down to three quarters of the
+// cap, and when a scan cannot get under the cap (most entries are in use),
+// it waits for real growth before scanning again: scanning the whole map on
+// every call made opening a 200k-entry array take minutes.
 func (d *Document) trimLocked() {
-	if d.cached <= maxCachedChildren {
+	if d.cached <= max(maxCachedChildren, d.trimAt) {
 		return
 	}
+	low := maxCachedChildren * 3 / 4
 	for start, c := range d.caches {
+		if d.cached <= low {
+			break
+		}
 		if start == d.root.Start || d.expanded[start] || c.complete {
 			continue
 		}
 		delete(d.caches, start)
 		d.cached -= len(c.children)
-		if d.cached <= maxCachedChildren {
-			break
-		}
+	}
+	d.trimAt = 0
+	if d.cached > maxCachedChildren {
+		d.trimAt = d.cached + maxCachedChildren/2
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"image"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gioui.org/io/key"
@@ -107,7 +108,23 @@ func (t *Tool) cancelFind() {
 		t.findCancel = nil
 	}
 	t.findSeq++
+	t.findPaused = false
+	t.findMore.Broadcast()
 	t.findMu.Unlock()
+}
+
+// findPage is how many Find hits are kept before the collector pauses.
+const findPage = 500
+
+// findWantMore resumes a paused collector once the selection nears the end
+// of the hits it has. Call it with findMu held.
+func (t *Tool) findWantMore() {
+	if !t.findPaused || t.findSel < len(t.findHits)-50 {
+		return
+	}
+	t.findLimit = len(t.findHits) + findPage
+	t.findPaused = false
+	t.findMore.Broadcast()
 }
 
 func (t *Tool) startFind(gtx layout.Context) {
@@ -118,6 +135,9 @@ func (t *Tool) startFind(gtx layout.Context) {
 	t.findCur = 0
 	t.findDone = false
 	t.findHits = nil
+	t.findLimit = findPage
+	t.findPaused = false
+	t.findTotal, t.findCounted = 0, false
 	t.findSeq++
 	seq := t.findSeq
 	t.findMu.Unlock()
@@ -155,6 +175,10 @@ func (t *Tool) startFind(gtx layout.Context) {
 	if d == nil || !d.retain() {
 		return
 	}
+	if !d.retain() { // a second pin for the counting pass
+		d.release()
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.findMu.Lock()
 	t.findCancel = cancel
@@ -169,21 +193,58 @@ func (t *Tool) startFind(gtx layout.Context) {
 		}
 		searchDocument(t, ctx, d, lower, &scratch, &lowerBuf, func(h tool.Hit) bool {
 			t.findMu.Lock()
-			if t.findSeq != seq || ctx.Err() != nil || len(t.findHits) >= 200 {
+			for t.findSeq == seq && ctx.Err() == nil && len(t.findHits) >= t.findLimit {
+				t.findPaused = true
+				t.findMore.Wait()
+			}
+			if t.findSeq != seq || ctx.Err() != nil {
 				t.findMu.Unlock()
 				return false
 			}
 			t.findHits = append(t.findHits, h)
-			n := len(t.findHits)
 			t.findMu.Unlock()
 			if t.host != nil {
 				t.host.Invalidate()
 			}
-			return n < 200
+			return true
 		}, mkHit)
 		t.findMu.Lock()
 		if t.findSeq == seq {
 			t.findDone = true
+		}
+		t.findMu.Unlock()
+		if t.host != nil {
+			t.host.Invalidate()
+		}
+	}()
+	// Count every match without keeping them, for "3 / 14,382".
+	go func() {
+		defer d.release()
+		var scratch, lowerBuf []byte
+		n := 0
+		last := time.Now()
+		ok := searchDocument(t, ctx, d, lower, &scratch, &lowerBuf, func(tool.Hit) bool {
+			n++
+			if n%1024 == 0 && time.Since(last) > 100*time.Millisecond {
+				last = time.Now()
+				t.findMu.Lock()
+				live := t.findSeq == seq
+				if live {
+					t.findTotal = n
+				}
+				t.findMu.Unlock()
+				if !live {
+					return false
+				}
+				if t.host != nil {
+					t.host.Invalidate()
+				}
+			}
+			return ctx.Err() == nil
+		}, func(start int, segs []PathSeg, title string) tool.Hit { return tool.Hit{} })
+		t.findMu.Lock()
+		if t.findSeq == seq && ok && ctx.Err() == nil {
+			t.findTotal, t.findCounted = n, true
 		}
 		t.findMu.Unlock()
 		if t.host != nil {
@@ -209,11 +270,21 @@ func (t *Tool) activateFind(h tool.Host) {
 		return
 	}
 	if t.findSel >= len(t.findHits) {
+		if !t.findDone {
+			// Past the hits collected so far: the next page is on its way.
+			t.findWantMore()
+			t.findMu.Unlock()
+			return
+		}
 		t.findSel = 0
 	}
 	h0 := t.findHits[t.findSel]
 	t.findCur = t.findSel + 1
-	t.findSel = (t.findSel + 1) % len(t.findHits)
+	t.findSel++
+	if t.findSel >= len(t.findHits) && t.findDone {
+		t.findSel = 0 // wrap only once every match has been collected
+	}
+	t.findWantMore()
 	t.findMu.Unlock()
 	h0.Action(h)
 }
@@ -239,6 +310,12 @@ func (t *Tool) findBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	nHits := len(hits)
 	t.findMu.Lock()
 	cur := t.findCur
+	if t.findCounted {
+		// Every match counted, even those not collected yet.
+		nHits, done = t.findTotal, true
+	} else if t.findTotal > nHits {
+		nHits = t.findTotal
+	}
 	if t.rawView {
 		nHits = t.findTextCount
 	}

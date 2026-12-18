@@ -3,6 +3,7 @@ package json
 import (
 	"fmt"
 	"image"
+	"sync"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -21,18 +22,36 @@ import (
 // internal/textdiff, and the rows are drawn by internal/diffview, the same
 // renderer the standalone Diff tool uses.
 
-const maxDiffBytes = 8 << 20
+// diffSyncBytes is the most (both sides together) diffed on the spot. Larger
+// documents are diffed on a background goroutine while the view says so, so
+// any size works without freezing the window.
+const diffSyncBytes = 1 << 20
 
-// diffCache keeps the last diff so the Diff view can be dragged/resized
-// without recomputing it every frame. It keys off Document.Serial/Revision
-// (never slices) because a replaced document's mmap may be unmapped while the
-// view is still alive.
-type diffCache struct {
+// diffKey names one diff: a document version and the mode. It never holds
+// slices, because a replaced document's mmap may be unmapped while the view
+// is still alive.
+type diffKey struct {
 	serial, revision uint64
 	escaped          bool
-	limited          bool
-	lines            []textdiff.Line
-	valid            bool
+}
+
+// diffCache keeps the last diff so the Diff view can be dragged/resized
+// without recomputing it every frame.
+type diffCache struct {
+	diffKey
+	pending bool // lines is a placeholder; the real diff is being computed
+	lines   []textdiff.Line
+	valid   bool
+}
+
+// diffJob is a background diff. Its goroutine fills lines/done under mu; the
+// UI goroutine moves a finished job into diffCache.
+type diffJob struct {
+	mu    sync.Mutex
+	key   diffKey
+	lines []textdiff.Line
+	done  bool
+	live  bool
 }
 
 // diffBeforeAfter returns the bytes the diff compares. JSON mode follows the
@@ -40,9 +59,13 @@ type diffCache struct {
 // minified input diffs as one line, multi-line input diffs line by line.
 // Escaped mode is the explicit "what Copy produces" view.
 func (t *Tool) diffBeforeAfter(d *Document) ([]byte, []byte) {
+	return diffSides(d, t.diffEscaped)
+}
+
+func diffSides(d *Document, escaped bool) ([]byte, []byte) {
 	base := d.Base()
 	cur := d.Data()
-	if t.diffEscaped {
+	if escaped {
 		a, err := escapeString(base)
 		if err != nil {
 			a = base
@@ -61,24 +84,52 @@ func (t *Tool) computeDiff() []textdiff.Line {
 	if d == nil {
 		return nil
 	}
-	serial, revision := d.Serial(), d.Revision()
-	if t.diffCache.valid &&
-		t.diffCache.escaped == t.diffEscaped &&
-		t.diffCache.serial == serial &&
-		t.diffCache.revision == revision {
+	key := diffKey{serial: d.Serial(), revision: d.Revision(), escaped: t.diffEscaped}
+	if t.diffCache.valid && t.diffCache.diffKey == key && !t.diffCache.pending {
 		return t.diffCache.lines
 	}
-	a, b := t.diffBeforeAfter(d)
-	limited := len(a) > maxDiffBytes || len(b) > maxDiffBytes
-	var lines []textdiff.Line
-	if limited {
-		lines = []textdiff.Line{{Kind: textdiff.Context, Text: "Diff is limited to 8MB per side."}}
-	} else {
-		lines = textdiff.UnifiedInline(string(a), string(b))
+	// A background diff for this version finished: show it.
+	j := &t.diffJob
+	j.mu.Lock()
+	if j.live && j.done && j.key == key {
+		t.diffCache = diffCache{diffKey: key, lines: j.lines, valid: true}
+		j.live, j.lines = false, nil
+		j.mu.Unlock()
+		t.diffPanel.Invalidate()
+		return t.diffCache.lines
 	}
-	t.diffCache = diffCache{serial: serial, revision: revision, escaped: t.diffEscaped, limited: limited, lines: lines, valid: true}
-	t.diffPanel.Invalidate()
-	return lines
+	running := j.live && !j.done && j.key == key
+	j.mu.Unlock()
+
+	if len(d.Base())+d.Size() <= diffSyncBytes {
+		a, b := diffSides(d, key.escaped)
+		t.diffCache = diffCache{diffKey: key, lines: textdiff.UnifiedInline(string(a), string(b)), valid: true}
+		t.diffPanel.Invalidate()
+		return t.diffCache.lines
+	}
+	placeholder := []textdiff.Line{{Kind: textdiff.Context, Text: "Computing diff…"}}
+	if !t.diffCache.pending || t.diffCache.diffKey != key {
+		t.diffCache = diffCache{diffKey: key, pending: true, lines: placeholder, valid: true}
+		t.diffPanel.Invalidate()
+	}
+	if running || !d.retain() {
+		return t.diffCache.lines
+	}
+	j.mu.Lock()
+	j.key, j.live, j.done, j.lines = key, true, false, nil
+	j.mu.Unlock()
+	go func() {
+		defer d.release()
+		a, b := diffSides(d, key.escaped)
+		lines := textdiff.UnifiedInline(string(a), string(b))
+		j.mu.Lock()
+		if j.live && j.key == key {
+			j.lines, j.done = lines, true
+		}
+		j.mu.Unlock()
+		t.invalidate()
+	}()
+	return t.diffCache.lines
 }
 
 func (t *Tool) diffPane(gtx layout.Context, env tool.Env) {
@@ -120,7 +171,7 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env) {
 		)
 	})
 	body := image.Rect(0, headH, gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
-	if !t.diffCache.limited && added+removed == 0 {
+	if !t.diffCache.pending && added+removed == 0 {
 		rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, "No changes since the last save or paste.", th.Type.Body, th.Palette.Muted, false)

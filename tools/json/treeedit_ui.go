@@ -2,6 +2,7 @@ package json
 
 import (
 	"bytes"
+	"errors"
 	"image"
 
 	"gioui.org/io/key"
@@ -45,8 +46,6 @@ func (t *Tool) treeEditBlock(d *Document) string {
 		return "No document is open"
 	case d.Err() != nil:
 		return "Fix the JSON first (Raw), then edit in Tree"
-	case d.Size() > transformLimit:
-		return "Editing in Tree is limited to 32MB · use Raw for this file"
 	}
 	return ""
 }
@@ -97,6 +96,8 @@ func (t *Tool) siblingKeys(d *Document, parent Node, except int) map[string]bool
 	return taken
 }
 
+var errBreaksJSON = errors.New("that edit would break the JSON")
+
 // applyTreeEdit applies one splice, refusing anything that would not parse,
 // and selects the edited node. parent (if any) is opened so the result shows.
 func (t *Tool) applyTreeEdit(e spliceEdit, parent *Node, msg string) bool {
@@ -104,12 +105,19 @@ func (t *Tool) applyTreeEdit(e spliceEdit, parent *Node, msg string) bool {
 	if d == nil {
 		return false
 	}
-	next := e.apply(d.Data())
-	if err := validate(next); err != nil {
+	// The edited document is streamed to its version file and checked
+	// there, so edits work on documents of any size.
+	err := t.replaceWith(e.writeTo(d.Data()), func(next []byte) error {
+		if validate(next) != nil {
+			return errBreaksJSON
+		}
+		return nil
+	}, nil, e.remap, true)
+	if errors.Is(err, errBreaksJSON) {
 		t.notify("That edit would break the JSON · nothing changed", ui.LevelError)
 		return false
 	}
-	if err := t.replaceData(next, nil, e.remap, true); err != nil {
+	if err != nil {
 		t.notify("Edit failed: "+err.Error(), ui.LevelError)
 		return false
 	}
@@ -168,7 +176,7 @@ func (t *Tool) beginEdit(field int) {
 			return
 		}
 		end, ok := nodeEnd(data, n)
-		if !ok || end-n.Start > 64<<10 {
+		if !ok || end-n.Start > valueEditLimit {
 			t.notify("This value is too long to edit inline · use Raw ("+ui.Key("E")+")", ui.LevelInfo)
 			return
 		}
@@ -339,8 +347,8 @@ func (t *Tool) duplicateEntry() {
 	data := d.Data()
 	n := row.Node
 	end, ok := nodeEnd(data, n)
-	if !ok || end-n.Start > 8<<20 {
-		t.notify("This entry is too large to duplicate here · use Raw", ui.LevelInfo)
+	if !ok || end-n.Start > clipboardLimit {
+		t.notify("This entry is over "+formatBytes(clipboardLimit)+" · too large to duplicate in one step", ui.LevelInfo)
 		return
 	}
 	key := ""

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -90,15 +91,52 @@ func (r *redactTo) valid() error {
 
 // rewriteResult reports what changed. Edits are sorted, non-overlapping
 // splices in the input; they let the caller keep folds open.
+// rewriteResult is the input plus the replacements to make in it. The
+// output is streamed from those (writeTo), so applying a rewrite never
+// builds a second copy of the document in memory.
 type rewriteResult struct {
-	Out   []byte
+	data  []byte
 	Count int
 	edits []splice
 }
 
 type splice struct {
-	start, end int // replaced span in the input
-	n          int // length of the replacement
+	start, end int    // replaced span in the input
+	n          int    // length of the replacement
+	repl       []byte // the replacement
+}
+
+// writeTo streams the rewritten document.
+func (r rewriteResult) writeTo(w io.Writer) error {
+	last := 0
+	for _, e := range r.edits {
+		if _, err := w.Write(r.data[last:e.start]); err != nil {
+			return err
+		}
+		if _, err := w.Write(e.repl); err != nil {
+			return err
+		}
+		last = e.end
+	}
+	_, err := w.Write(r.data[last:])
+	return err
+}
+
+// size is the length of the rewritten document.
+func (r rewriteResult) size() int {
+	n := len(r.data)
+	for _, e := range r.edits {
+		n += e.n - (e.end - e.start)
+	}
+	return n
+}
+
+// out builds the rewritten document in memory (for Copy, and tests).
+func (r rewriteResult) out() []byte {
+	var b bytes.Buffer
+	b.Grow(r.size())
+	_ = r.writeTo(&b)
+	return b.Bytes()
 }
 
 // parseKeySpecs splits a comma or newline separated key list.
@@ -331,11 +369,7 @@ func rewrite(data []byte, o rewriteOpts) (rewriteResult, error) {
 	}
 	w.pos = skipWS(data, 0)
 	w.value(m == nil)
-	if len(w.edits) == 0 {
-		return rewriteResult{Out: data}, nil
-	}
-	w.out.Write(data[w.last:])
-	return rewriteResult{Out: w.out.Bytes(), Count: w.count, edits: w.edits}, nil
+	return rewriteResult{data: data, Count: w.count, edits: w.edits}, nil
 }
 
 type rewriter struct {
@@ -345,8 +379,6 @@ type rewriter struct {
 	keys  *keyMatcher
 	re    *regexp.Regexp
 	path  []pathSeg
-	out   bytes.Buffer
-	last  int
 	count int
 	edits []splice
 	done  bool
@@ -356,13 +388,7 @@ func (w *rewriter) emit(start, end int, repl []byte) {
 	if bytes.Equal(w.data[start:end], repl) {
 		return
 	}
-	if w.out.Cap() == 0 {
-		w.out.Grow(len(w.data) + len(w.data)/8)
-	}
-	w.out.Write(w.data[w.last:start])
-	w.out.Write(repl)
-	w.last = end
-	w.edits = append(w.edits, splice{start, end, len(repl)})
+	w.edits = append(w.edits, splice{start, end, len(repl), append([]byte(nil), repl...)})
 	w.count++
 	if w.o.FirstOnly {
 		w.done = true

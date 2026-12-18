@@ -3,6 +3,7 @@ package json
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -30,6 +31,19 @@ func (e spliceEdit) apply(data []byte) []byte {
 	out = append(out, data[:e.start]...)
 	out = append(out, e.ins...)
 	return append(out, data[e.end:]...)
+}
+
+// writeTo streams the edited document (data with the splice applied) to a
+// version writer without building it in memory.
+func (e spliceEdit) writeTo(data []byte) func(io.Writer) error {
+	return func(w io.Writer) error {
+		for _, part := range [][]byte{data[:e.start], e.ins, data[e.end:]} {
+			if _, err := w.Write(part); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // remap moves byte offsets from the old bytes to the new ones; offsets inside

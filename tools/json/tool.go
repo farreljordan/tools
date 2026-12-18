@@ -120,6 +120,7 @@ type Tool struct {
 	// JSON/escaped toggle so dragging a splitter never re-runs the O(n*m)
 	// diff on every frame.
 	diffCache       diffCache
+	diffJob         diffJob
 	rawEscaped      bool
 	escapedSrc      bool
 	rawDocID        uint64
@@ -130,7 +131,7 @@ type Tool struct {
 	rawArea   ui.CodeArea // Raw text: editor + scrollbar + line numbers
 	editErr   error
 	editDirty bool
-	undoStack []string
+	undoStack []textEdit
 	// Raw scrollbar state.
 	matchSel   [2]int // rune range of the last search selection in Raw
 	ptrTag     int
@@ -142,7 +143,9 @@ type Tool struct {
 	rawFocus   bool // focus Raw next frame so a search selection shows
 	lineNums   bool // show line numbers (Raw lines, Tree rows)
 	gutter     int  // tree gutter width this frame, px
-	redoStack  []string
+	redoStack  []textEdit
+	groupStart string // Raw text when the current undo burst began
+	rawChk     rawCheck
 	lastSnap   string
 	lastSnapAt time.Time
 
@@ -163,8 +166,18 @@ type Tool struct {
 	findCancel    context.CancelFunc
 	findSel       int
 	findDone      bool
-	treeQuery     string // query highlighted in Tree this frame
-	hlQuery       string // lower-case query of the last search jump, highlighted in Tree
+	// The Find bar keeps hits a page at a time (findPage): the collector
+	// pauses at findLimit and resumes when Next reaches the end of what it
+	// has. A second pass only counts, so the bar shows the real total.
+	expand *expandJob // running Expand all, if any
+
+	findMore    *sync.Cond
+	findLimit   int
+	findPaused  bool
+	findTotal   int
+	findCounted bool
+	treeQuery   string // query highlighted in Tree this frame
+	hlQuery     string // lower-case query of the last search jump, highlighted in Tree
 	// findTabs keeps each tab's find bar (open, query) so switching tabs
 	// shows that tab's own search; findTabID is the tab the bar shows now.
 	findTabs  map[uint64]findTab
@@ -246,6 +259,7 @@ func (t *Tool) btn(id string) *widget.Clickable {
 
 func New(initial ...string) *Tool {
 	t := &Tool{unescaped: true, dirty: true, pendingClose: -1, libOpen: map[string]bool{}, detailW: 270, rightOpen: true, nextID: 1, measureCache: map[string]int{}}
+	t.findMore = sync.NewCond(&t.findMu)
 	t.detailSplit.Label = "Resize panel"
 	t.detailSplit.Min = 200
 	t.detailSplit.Max = 720
@@ -460,7 +474,7 @@ func (t *Tool) jumpText(docID uint64, off, n int) {
 	t.active = idx
 	t.mu.Unlock()
 	t.startOpen = false
-	if d.Size() > 32<<20 {
+	if d.Size() > rawLimit {
 		t.notify("Match is in a file too large for Raw view", ui.LevelWarning)
 		return
 	}
@@ -488,6 +502,11 @@ func (t *Tool) jumpText(docID uint64, off, n int) {
 	t.rawFocus = true
 	t.invalidate()
 }
+
+// jumpIndexLimit is how many entries of one container a search jump indexes
+// to show the match among its siblings. Past it the tree shows the match in
+// focus mode, with an explicit "hidden siblings (Enter to show all)" row.
+const jumpIndexLimit = 200_000
 
 // loadUntil indexes parent's children until one starts at start. It gives up
 // after limit children so search jumps stay fast on huge containers.
@@ -534,7 +553,7 @@ func (t *Tool) jump(docID uint64, segs []PathSeg, start int) {
 		t.hlQuery = segs[len(segs)-1].Query
 	}
 	// From Raw, stay in Raw and select just the matched text there.
-	if t.rawView && !d.escapedView && d.Size() <= 32<<20 && len(segs) > 0 {
+	if t.rawView && !d.escapedView && d.Size() <= rawLimit && len(segs) > 0 {
 		last := segs[len(segs)-1]
 		if last.MatchLen > 0 {
 			t.jumpText(docID, last.MatchOff, last.MatchLen)
@@ -572,7 +591,7 @@ func (t *Tool) jump(docID uint64, segs []PathSeg, start int) {
 		// Open the path and keep siblings visible. Only when the match sits
 		// beyond what is cheap to index (huge arrays/objects) does the tree
 		// fall back to focus mode, which shows the match and hides siblings.
-		if !loadUntil(d, parent, child.Start, 5000) {
+		if !loadUntil(d, parent, child.Start, jumpIndexLimit) {
 			d.SetFocus(parent.Start, child, key)
 		}
 		parent = child
@@ -591,6 +610,7 @@ func (t *Tool) jump(docID uint64, segs []PathSeg, start int) {
 // toggle expands or collapses a container. Indexing one chunk of children is
 // what makes this stay under a millisecond for normal JSON.
 func (t *Tool) toggle(n Node) {
+	t.expand = nil // a fold by hand stops a running Expand all
 	d := t.Active()
 	if d == nil || !n.Kind.container() {
 		return
@@ -621,53 +641,100 @@ func (t *Tool) setExpanded(n Node, on bool) {
 	t.rebuild()
 }
 
-// expandAll opens every container breadth-first, indexing the first chunk of
-// each, until a node or time budget is spent so huge files stay responsive.
-// It returns how many containers were opened and whether all of them were.
+// Expand all opens every container breadth-first. It works in slices of
+// time so the window stays responsive: expandFirst now, then expandSlice per
+// frame (continueExpand) until everything is open. Collapse, a fold, another
+// tab or an edit stops it. The one ceiling is expandRowCap rows on screen,
+// because every visible row is an object in memory.
+const (
+	expandFirst  = 150 * time.Millisecond
+	expandSlice  = 30 * time.Millisecond
+	expandRowCap = 1_000_000
+)
+
+// expandJob is a running Expand all.
+type expandJob struct {
+	doc    *Document
+	queue  []Node
+	opened int
+	rows   int
+}
+
+// expandAll starts Expand all and runs its first slice. It reports how many
+// containers are open so far and whether everything is.
 func (t *Tool) expandAll() (int, bool) {
 	d := t.Active()
 	if d == nil {
 		return 0, true
 	}
-	// Budget: rows shown (not bytes), so a wide flat object expands fully
-	// while a 2GB array still opens instantly with its "load more" row.
-	const maxRows = 50000
-	const perContainer = 5000
-	deadline := time.Now().Add(150 * time.Millisecond)
 	d.ClearFocus()
-	queue := []Node{d.Root()}
-	opened, rows, complete := 0, 0, true
-	for len(queue) > 0 {
-		if rows >= maxRows || time.Now().After(deadline) {
-			complete = false
-			break
-		}
-		n := queue[0]
-		queue = queue[1:]
+	t.expand = &expandJob{doc: d, queue: []Node{d.Root()}}
+	return t.runExpand(expandFirst)
+}
+
+// continueExpand runs the next slice of a running Expand all; called every
+// frame.
+func (t *Tool) continueExpand() {
+	j := t.expand
+	if j == nil {
+		return
+	}
+	if j.doc != t.Active() {
+		t.expand = nil
+		return
+	}
+	n, done := t.runExpand(expandSlice)
+	if done {
+		t.notify(fmt.Sprintf("Expanded all %d containers", n), ui.LevelSuccess)
+	} else if t.expand == nil {
+		t.notify(fmt.Sprintf("Expanded %d containers · stopped at %d rows; fold some parts to see the rest", n, expandRowCap), ui.LevelInfo)
+	}
+}
+
+func (t *Tool) runExpand(budget time.Duration) (int, bool) {
+	j := t.expand
+	d := j.doc
+	deadline := time.Now().Add(budget)
+	for len(j.queue) > 0 && j.rows < expandRowCap && time.Now().Before(deadline) {
+		n := j.queue[0]
+		j.queue = j.queue[1:]
 		if !n.Kind.container() {
 			continue
 		}
 		d.SetExpanded(n.Start, true)
-		opened++
-		kids, done, err := d.EnsureChildren(n, min(perContainer, maxRows-rows))
-		rows += len(kids)
-		if err != nil {
-			continue
+		j.opened++
+		kids, done, err := d.EnsureChildren(n, indexChunk)
+		for err == nil && !done && j.rows+len(kids) < expandRowCap && time.Now().Before(deadline) {
+			if d.Blocked(n) {
+				if d.ResolveBlocked(n) != nil {
+					break
+				}
+			}
+			kids, done, err = d.EnsureChildren(n, len(kids)+indexChunk*20)
 		}
-		if !done {
-			complete = false
-		}
-		for _, k := range kids {
-			if k.Kind.container() {
-				queue = append(queue, k)
+		if err == nil && !done {
+			// Out of time (or rows) inside this container: finish it in a
+			// later slice.
+			j.queue = append([]Node{n}, j.queue...)
+			j.opened--
+		} else {
+			j.rows += len(kids)
+			for _, k := range kids {
+				if k.Kind.container() {
+					j.queue = append(j.queue, k)
+				}
 			}
 		}
+	}
+	finished := len(j.queue) == 0
+	if finished || j.rows >= expandRowCap {
+		t.expand = nil
 	}
 	t.dirty = true
 	t.rebuild()
 	t.scrollSelected()
 	t.invalidate()
-	return opened, complete
+	return j.opened, finished
 }
 
 // foldAll is the Expand all / Collapse all action: it shows Tree (applying
@@ -686,13 +753,14 @@ func (t *Tool) foldAll(gtx layout.Context, expand bool) {
 		t.collapseAll()
 		return
 	}
-	if n, all := t.expandAll(); !all {
-		t.notify(fmt.Sprintf("Expanded %d containers · the file is large, so some parts show a \"load more\" row", n), ui.LevelInfo)
+	if _, all := t.expandAll(); !all && t.expand != nil {
+		t.notify("Expanding… the rest opens over the next moments", ui.LevelInfo)
 	}
 }
 
 // collapseAll folds everything back to the root's direct children.
 func (t *Tool) collapseAll() {
+	t.expand = nil
 	d := t.Active()
 	if d == nil {
 		return

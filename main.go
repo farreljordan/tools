@@ -31,7 +31,18 @@ func main() {
 	for _, t := range tools.All(os.Args[1:]...) {
 		reg.Register(t)
 	}
-	if err := shell.Run(reg); err != nil {
+	// The window closing (by the user, or after an in-app update started the
+	// new version) ends the process; app.Main itself never returns.
+	exit := func(err error) {
+		code := 0
+		if err != nil {
+			log.Printf("tools: %v", err)
+			code = 1
+		}
+		logging.Close()
+		os.Exit(code)
+	}
+	if err := shell.Run(reg, exit); err != nil {
 		log.Fatal(err)
 	}
 }

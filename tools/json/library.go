@@ -654,6 +654,10 @@ func (t *Tool) saveToLibrary(gtx layout.Context) {
 	}
 	t.libConfirmDel = false
 	t.libConfirmTarget = ""
+	fromDisk := ""
+	if d.diskPath != "" {
+		fromDisk = filepath.Base(d.diskPath)
+	}
 	if err := t.saveActiveAs(folder, name); err != nil {
 		t.libFolderErr = err.Error()
 		t.notify("Save failed: "+err.Error(), ui.LevelError)
@@ -661,6 +665,10 @@ func (t *Tool) saveToLibrary(gtx layout.Context) {
 	}
 	t.closeLibrary(gtx)
 	t.recentAt = time.Time{}
+	if fromDisk != "" {
+		t.notifySaved("Saved a copy to Library · " + folder + " / " + name + " · " + fromDisk + " is unchanged")
+		return
+	}
 	t.notifySaved("Saved · " + folder + " / " + name)
 }
 
@@ -741,6 +749,9 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				title, sub := "Library", "Documents saved inside the app · no file paths to manage"
 				if saving {
 					title, sub = "Save to Library", "Name it, pick a folder, press Save"
+					if d := t.Active(); d != nil && d.diskPath != "" {
+						sub = "Saves a copy · from then on this tab edits the copy, never " + filepath.Base(d.diskPath)
+					}
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1054,7 +1065,7 @@ func (t *Tool) receivePaste(gtx layout.Context) {
 			continue
 		}
 		if len(data) > pasteLimit {
-			t.setNotice("Paste failed: clipboard is larger than 128MB", true)
+			t.setNotice("Paste failed: clipboard is larger than "+formatBytes(pasteLimit), true)
 			continue
 		}
 		t.mu.Lock()

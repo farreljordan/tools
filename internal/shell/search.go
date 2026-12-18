@@ -21,7 +21,10 @@ import (
 	"github.com/farreljordan/tools/internal/ui"
 )
 
-const maxHits = 200
+// searchPage is how many results are gathered before the search pauses.
+// Scrolling (or moving the selection) near the end of the list asks for the
+// next page, so every match is reachable without holding them all at once.
+const searchPage = 200
 
 type result struct {
 	Tool string
@@ -38,7 +41,12 @@ type searchState struct {
 	rows       []widget.Clickable
 	needFocus  bool
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// more wakes searchers paused at limit (a page was requested, or the
+	// search was replaced or closed).
+	more     *sync.Cond
+	limit    int
+	paused   bool
 	query    string
 	results  []result
 	done     bool
@@ -56,6 +64,7 @@ func (s *searchState) init() {
 	s.list.Axis = layout.Vertical
 	s.list.Gap = 0
 	s.list.Position = layout.Position{}
+	s.more = sync.NewCond(&s.mu)
 }
 
 func (a *App) openSearch(gtx layout.Context) {
@@ -95,7 +104,27 @@ func (s *searchState) cancelLocked() {
 		s.cancel = nil
 	}
 	s.seq++
+	s.paused = false
+	s.more.Broadcast()
 	s.mu.Unlock()
+}
+
+// wantMore asks paused searchers for the next page when the list shows its
+// last rows. It runs on the UI goroutine after the list is laid out.
+func (s *searchState) wantMore(a *App) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done || !s.paused {
+		return
+	}
+	last := s.list.Position.First + s.list.Position.Count
+	if last < len(s.results)-20 && s.sel < len(s.results)-20 {
+		return
+	}
+	s.limit = len(s.results) + searchPage
+	s.paused = false
+	s.more.Broadcast()
+	a.Invalidate()
 }
 
 // start cancels any in-flight search and fans the query out to every tool.
@@ -106,6 +135,8 @@ func (s *searchState) start(a *App, q string) {
 	s.query = q
 	s.results = nil
 	s.done = false
+	s.limit = searchPage
+	s.paused = false
 	s.sel = 0
 	s.started = time.Now()
 	s.firstHit = 0
@@ -153,7 +184,16 @@ func (s *searchState) start(a *App, q string) {
 			defer wg.Done()
 			entry.s.Search(ctx, q, func(h tool.Hit) bool {
 				s.mu.Lock()
-				if s.seq != seq || ctx.Err() != nil || len(s.results) >= maxHits {
+				for s.seq == seq && ctx.Err() == nil && len(s.results) >= s.limit {
+					// A full page is showing: wait until the user scrolls
+					// to the end, or the search is replaced or closed.
+					if !s.paused {
+						s.paused = true
+						a.Invalidate()
+					}
+					s.more.Wait()
+				}
+				if s.seq != seq || ctx.Err() != nil {
 					s.mu.Unlock()
 					return false
 				}
@@ -162,14 +202,13 @@ func (s *searchState) start(a *App, q string) {
 				if first {
 					s.firstHit = time.Since(s.started)
 				}
-				n := len(s.results)
 				elapsed := s.firstHit
 				s.mu.Unlock()
 				if first && a.debug {
 					log.Printf("search: %q first result in %s: %s", q, elapsed.Round(time.Microsecond), h.Detail)
 				}
 				a.Invalidate()
-				return n < maxHits
+				return true
 			})
 		}()
 	}
@@ -189,11 +228,11 @@ func (s *searchState) start(a *App, q string) {
 	}()
 }
 
-func (s *searchState) snapshot() (results []result, done bool, sel int, query string) {
+func (s *searchState) snapshot() (results []result, done, paused bool, sel int, query string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	results = append([]result(nil), s.results...)
-	return results, s.done, s.sel, s.query
+	return results, s.done, s.paused, s.sel, s.query
 }
 
 func (s *searchState) move(delta int, a *App) {
@@ -349,7 +388,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 	}
 	ui.Fill(gtx, a.th.Palette.BorderSoft, image.Rect(1, fieldH, w-1, fieldH+1))
 
-	results, done, sel, query := s.snapshot()
+	results, done, paused, sel, query := s.snapshot()
 
 	footerH := gtx.Dp(unit.Dp(38))
 	listRect := image.Rect(1, fieldH+1, w-1, h-footerH)
@@ -371,6 +410,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		a.ui.List(gtx, &s.list, len(results), func(gtx layout.Context, i int) layout.Dimensions {
 			return s.row(gtx, a, i, i == sel)
 		})
+		s.wantMore(a)
 	}()
 
 	// Footer.
@@ -389,6 +429,8 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 					if len(results) != 1 {
 						status += "s"
 					}
+				} else if paused {
+					status = fmt.Sprintf("%d+ · scroll for more", len(results))
 				} else {
 					status = fmt.Sprintf("%d+ · searching…", len(results))
 				}

@@ -114,8 +114,8 @@ func (a *App) settingsSections() []settingsSection {
 	secs := []settingsSection{{id: "shell", title: "General", items: a.shellSettings(), extra: func(gtx layout.Context) layout.Dimensions {
 		c := a.settings.btn("customize")
 		for c.Clicked(gtx) {
-			a.customizeOpen = true
-			a.customizeSel = 0
+			a.closeSettings()
+			a.startCustomize()
 		}
 		return a.settingRow(gtx, "Tools in the sidebar", "Reorder or hide tools", func(gtx layout.Context) layout.Dimensions {
 			return a.ui.Button(gtx, c, ui.ButtonStyle{Label: "Customize…", Compact: true})

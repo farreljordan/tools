@@ -302,6 +302,10 @@ func (t *Tool) openRewrite(gtx layout.Context) {
 	t.invalidate()
 }
 
+// keyMenuLimit is the most key names (and, separately, paths) the picker
+// lists.
+const keyMenuLimit = 10_000
+
 // keyMenu lists the document's keys for a picker: names first (any depth),
 // then exact paths. Chosen ones toggle off.
 func (t *Tool) keyMenu(kp *keyPicker) []menuAction {
@@ -313,7 +317,9 @@ func (t *Tool) keyMenu(kp *keyPicker) []menuAction {
 		t.notify("Fix the JSON first to list its keys · "+errorSummary(src, err), ui.LevelWarning)
 		return nil
 	}
-	stats := discoverKeys(src, 150)
+	// The menu is a virtualized list, so it can offer every key; the cap
+	// only guards against documents with millions of distinct generated keys.
+	stats := discoverKeys(src, keyMenuLimit)
 	if len(stats) == 0 {
 		t.notify("This document has no keys · type one instead", ui.LevelInfo)
 		return nil
@@ -369,10 +375,6 @@ func (t *Tool) applyRewrite(gtx layout.Context, copyOnly bool) {
 		if d = t.Active(); d == nil {
 			return
 		}
-		if d.Size() > transformLimit {
-			t.notify("Transforms are limited to 32MB; this file stays as it is", ui.LevelWarning)
-			return
-		}
 		src = d.Data()
 	}
 	res, err := rewrite(src, o)
@@ -387,7 +389,11 @@ func (t *Tool) applyRewrite(gtx layout.Context, copyOnly bool) {
 		return
 	}
 	if copyOnly {
-		out := res.Out
+		if res.size() > clipboardLimit {
+			t.notify(clipboardTooBig, ui.LevelWarning)
+			return
+		}
+		out := res.out()
 		label := "Copied result"
 		if d.escapedView {
 			if esc, err := escapeString(out); err == nil {
@@ -399,7 +405,7 @@ func (t *Tool) applyRewrite(gtx layout.Context, copyOnly bool) {
 		return
 	}
 	editing := t.editing
-	if err := t.replaceData(res.Out, d.EscapedSource(), res.remap(), true); err != nil {
+	if err := t.replaceWith(res.writeTo, nil, d.EscapedSource(), res.remap(), true); err != nil {
 		t.notify("Could not apply: "+err.Error(), ui.LevelError)
 		return
 	}

@@ -602,7 +602,7 @@ func (t *Tool) copySelected(gtx layout.Context) {
 			s = string(raw[1 : len(raw)-1])
 		}
 	case Object, Array:
-		if n.Size() > 0 && n.Size() <= 8<<20 {
+		if n.Size() > 0 && n.Size() <= clipboardLimit {
 			s = string(d.Data()[n.Start:n.End])
 		}
 	default:
@@ -610,13 +610,20 @@ func (t *Tool) copySelected(gtx layout.Context) {
 	}
 	if s == "" {
 		if n.Kind.container() {
-			t.notify("Selection is over 8MB · use Copy document", ui.LevelWarning)
+			t.notify(clipboardTooBig, ui.LevelWarning)
 		}
 		return
 	}
 	t.writeClipboard(gtx, s)
 	t.notify(fmt.Sprintf("Copied %s · %s", n.Kind.String(), formatBytes(len(s))), ui.LevelSuccess)
 }
+
+// clipboardLimit is the most text put on the clipboard at once. The system
+// clipboard holds its own full copy (and Gio another while handing it
+// over), so beyond this a file is the better way to move the data.
+const clipboardLimit = 256 << 20
+
+const clipboardTooBig = "Too large for the clipboard (over 256MB) · Save it to a file or the Library instead"
 
 // writeClipboard puts text on the system clipboard.
 func (t *Tool) writeClipboard(gtx layout.Context, s string) {

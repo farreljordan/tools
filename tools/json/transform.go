@@ -1,9 +1,12 @@
 package json
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -21,9 +24,18 @@ import (
 // large-file behaviour is unchanged.
 
 const (
-	transformLimit = 32 << 20 // same bound as Raw editing
-	historyLimit   = 20
-	historyBytes   = 8 << 20 // versions larger than this are not kept for Undo
+	// rawLimit is the largest document the Raw view loads: its text editor
+	// holds and lays out the whole text. Tree, transforms, edits, search and
+	// Undo work on documents of any size.
+	rawLimit = 32 << 20
+	// historyLimit is how many Undo steps are kept. Versions are files on
+	// disk (versions.go), so size does not matter, only count and the disk
+	// budget below.
+	historyLimit = 100
+	// historyDisk caps the disk the Undo history of one document uses. The
+	// newest historyKeep steps are kept whatever their size.
+	historyDisk = 2 << 30
+	historyKeep = 5
 )
 
 // notify sends a toast through the shell. Tools never draw their own.
@@ -55,6 +67,18 @@ func errorSummary(data []byte, err error) string {
 // expanded-node offsets from the old bytes to the new ones; nil collapses to
 // the root. escaped is kept as the "original escaped source" for Raw.
 func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), record bool) error {
+	return t.replaceWith(func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, nil, escaped, remap, record)
+}
+
+// replaceWith is replaceData for output streamed by write straight into the
+// new version file, so a transform's result never has to fit in memory.
+// write may return errUnchanged to cancel (nothing is replaced). check, if
+// set, vets the new bytes before they replace the document; its error is
+// returned and nothing changes.
+func (t *Tool) replaceWith(write func(io.Writer) error, check func([]byte) error, escaped []byte, remap func(int) (int, bool), record bool) error {
 	old := t.Active()
 	if old == nil {
 		return fmt.Errorf("no document is open")
@@ -68,7 +92,13 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 		return err
 	}
 	path := f.Name()
-	if _, err := f.Write(data); err != nil {
+	bw := bufio.NewWriterSize(f, 1<<20)
+	if err := write(bw); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	if err := bw.Flush(); err != nil {
 		f.Close()
 		os.Remove(path)
 		return err
@@ -77,12 +107,79 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 		os.Remove(path)
 		return err
 	}
-	nd, err := openDocument(old.ID, path)
-	if err != nil {
+	var hist, future []*snapshot
+	dropped := 0
+	if record {
+		s, err := takeSnapshot(old)
+		if err != nil {
+			os.Remove(path)
+			return err
+		}
+		full := append(retainAll(old.history), s)
+		hist = trimHistory(full)
+		dropped = len(full) - len(hist)
+	} else {
+		hist, future = retainAll(old.history), retainAll(old.future)
+	}
+	var remapFor func([]byte) func(int) (int, bool)
+	if remap != nil {
+		remapFor = func([]byte) func(int) (int, bool) { return remap }
+	}
+	if err := t.installVersion(old, path, nil, escaped, remapFor, hist, future, check); err != nil {
 		os.Remove(path)
+		releaseAll(hist)
+		releaseAll(future)
 		return err
 	}
-	nd.tempPath = path
+	if nd := t.Active(); nd != nil && nd.escapedView {
+		// Escape was turned on at history step escapeAt; trimmed steps
+		// shift it.
+		nd.escapeAt = max(0, nd.escapeAt-dropped)
+	}
+	return nil
+}
+
+// trimHistory drops the oldest Undo steps beyond historyLimit or the disk
+// budget, always keeping the newest historyKeep.
+func trimHistory(h []*snapshot) []*snapshot {
+	for len(h) > historyLimit {
+		h[0].release()
+		h = h[1:]
+	}
+	total := int64(0)
+	for i := len(h) - 1; i >= 0; i-- {
+		if fi, err := os.Stat(h[i].path); err == nil {
+			total += fi.Size()
+		}
+		if total > historyDisk && len(h)-i > historyKeep {
+			releaseAll(h[:i+1])
+			return h[i+1:]
+		}
+	}
+	return h
+}
+
+// installVersion makes the file at path the active document in old's place.
+// snap is set when path is a version file (Undo/Redo); otherwise the new
+// document owns path as its temp file. hist and future are references the
+// caller hands over. remapFor, given the new bytes, translates expanded
+// nodes; nil collapses to the root.
+func (t *Tool) installVersion(old *Document, path string, snap *snapshot, escaped []byte, remapFor func([]byte) func(int) (int, bool), hist, future []*snapshot, check func([]byte) error) error {
+	nd, err := openDocument(old.ID, path)
+	if err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(nd.Data()); err != nil {
+			nd.Close()
+			return err
+		}
+	}
+	if snap != nil {
+		nd.snap = snap
+	} else {
+		nd.tempPath = path
+	}
 	nd.Name = old.Name
 	nd.label = old.label
 	nd.libraryPath = old.libraryPath
@@ -90,31 +187,16 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	nd.diskPath = old.diskPath
 	nd.escapedSource = escaped
 	nd.modified = true
-	nd.history = old.history
-	nd.future = old.future
+	nd.history, nd.future = hist, future
 	nd.escapedView, nd.escapeAt = old.escapedView, old.escapeAt
-	nd.base = old.base
-	if nd.base == nil {
-		nd.base = append([]byte(nil), old.Data()...)
+	// The Diff base: the clean version before the first unsaved change.
+	if old.base != nil {
+		nd.base = &lazyMap{snap: old.base.snap.retain()}
+	} else if s, err := takeSnapshot(old); err == nil {
+		nd.base = &lazyMap{snap: s}
 	}
-	if record {
-		nd.future = nil
-	}
-	if record && old.Size() <= historyBytes {
-		nd.history = append(append([][]byte(nil), old.history...), append([]byte(nil), old.Data()...))
-		if len(nd.history) > historyLimit {
-			nd.history = nd.history[len(nd.history)-historyLimit:]
-		}
-	} else if record {
-		// This step is too large to keep. Older versions must go too:
-		// otherwise Undo would silently revert this step together with
-		// the one before it.
-		nd.history = nil
-		if nd.escapedView {
-			nd.escapeAt = 0
-		}
-	}
-	if remap != nil {
+	if remapFor != nil {
+		remap := remapFor(nd.Data())
 		old.cacheMu.Lock()
 		for k, on := range old.expanded {
 			if !on {
@@ -138,9 +220,16 @@ func (t *Tool) replaceData(data, escaped []byte, remap func(int) (int, bool), re
 	t.matchSel = [2]int{}
 	t.dirty = true
 	t.rebuild()
-	// Reload Raw from the new bytes so the editor and the tree agree.
+	// Reload Raw from the new bytes so the editor and the tree agree. When
+	// Raw is not showing, only mark it stale: laying out a large document
+	// in the hidden editor after every edit took seconds. Opening Raw
+	// reloads it (rawDocID no longer matches).
 	t.rawEscaped = false
-	t.loadRawBuffer(nd)
+	if t.rawView {
+		t.loadRawBuffer(nd)
+	} else {
+		t.rawDocID = 0
+	}
 	t.rawArea.Editor.ReadOnly = !t.editing
 	if t.findOpen && !t.rawView {
 		// Tree find results hold byte offsets into the old bytes; jumping
@@ -168,8 +257,7 @@ func (t *Tool) closeRetired() {
 }
 
 // sourceText is what a transform reads: the Raw buffer when it holds edits,
-// otherwise the document bytes. It reports false (and a toast) when the text
-// is over the transform limit.
+// otherwise the document bytes (mapped, never copied).
 func (t *Tool) sourceText() ([]byte, bool) {
 	d := t.Active()
 	if d == nil {
@@ -177,10 +265,6 @@ func (t *Tool) sourceText() ([]byte, bool) {
 	}
 	if t.rawView && t.editing && t.editDirty {
 		return []byte(t.rawArea.Editor.Text()), true
-	}
-	if d.Size() > transformLimit {
-		t.notify("Transforms are limited to 32MB; this file stays as it is", ui.LevelWarning)
-		return nil, false
 	}
 	return d.Data(), true
 }
@@ -303,10 +387,6 @@ func (t *Tool) escapeInPlace(gtx layout.Context) {
 		return
 	}
 	d = t.Active()
-	if d.Size() > transformLimit {
-		t.notify("Transforms are limited to 32MB; this file stays as it is", ui.LevelWarning)
-		return
-	}
 	if err := d.Err(); err != nil {
 		t.notify("Fix the JSON first · "+errorSummary(d.Data(), err), ui.LevelError)
 		return
@@ -347,7 +427,8 @@ func escapeString(src []byte) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// formatJSON pretty-prints or minifies the document in place.
+// formatJSON pretty-prints or minifies the document in place. The output is
+// streamed into the new version file, so any size works.
 func (t *Tool) formatJSON(pretty bool) {
 	d := t.Active()
 	if d == nil {
@@ -357,42 +438,45 @@ func (t *Tool) formatJSON(pretty bool) {
 	if !ok {
 		return
 	}
-	var out bytes.Buffer
-	var err error
-	if pretty {
-		err = json.Indent(&out, src, "", "  ")
-	} else {
-		err = json.Compact(&out, src)
-	}
-	if err != nil {
-		if verr := validate(src); verr != nil {
-			err = fmt.Errorf("%s", errorSummary(src, verr))
-		}
-		t.notify("Invalid JSON · "+err.Error(), ui.LevelError)
+	if err := validate(src); err != nil {
+		t.notify("Invalid JSON · "+errorSummary(src, err), ui.LevelError)
 		return
 	}
 	name := "Minified"
 	if pretty {
 		name = "Pretty-printed"
 	}
-	if bytes.Equal(out.Bytes(), src) && !(t.rawView && t.editDirty) {
+	dirtyRaw := t.rawView && t.editDirty
+	outLen := 0
+	editing := t.editing
+	err := t.replaceWith(func(w io.Writer) error {
+		sw := newSameWriter(w, src)
+		if err := formatTo(sw, src, pretty); err != nil {
+			return err
+		}
+		outLen = sw.off
+		if sw.equal() && !dirtyRaw {
+			return errUnchanged
+		}
+		return nil
+	}, nil, d.EscapedSource(), nil, true)
+	if errors.Is(err, errUnchanged) {
 		t.notify("Already "+strings.ToLower(name), ui.LevelInfo)
 		return
 	}
-	editing := t.editing
-	if err := t.replaceData(out.Bytes(), d.EscapedSource(), nil, true); err != nil {
+	if err != nil {
 		t.notify(name+" failed: "+err.Error(), ui.LevelError)
 		return
 	}
 	t.editing = editing
 	t.rawArea.Editor.ReadOnly = !editing
-	msg := fmt.Sprintf("%s · %s", name, formatBytes(out.Len()))
+	msg := fmt.Sprintf("%s · %s", name, formatBytes(outLen))
 	if nd := t.Active(); nd != nil && nd.escapedView {
 		name += " (still escaped)"
-		msg = fmt.Sprintf("%s · %s", name, formatBytes(out.Len()))
+		msg = fmt.Sprintf("%s · %s", name, formatBytes(outLen))
 	}
 	if !pretty && len(src) > 0 {
-		saved := 100 - out.Len()*100/len(src)
+		saved := 100 - outLen*100/len(src)
 		if saved > 0 {
 			msg += fmt.Sprintf(" (−%d%%)", saved)
 		}
@@ -415,24 +499,12 @@ func (t *Tool) undoTransform(gtx layout.Context) {
 		t.notify("Nothing to undo", ui.LevelInfo)
 		return
 	}
-	prev := d.history[len(d.history)-1]
-	rest := d.history[:len(d.history)-1]
-	current := append([]byte(nil), d.Data()...)
-	// Keep folds open across the undo: offsets outside the changed span
-	// map straight across.
-	if err := t.replaceData(prev, nil, diffRemap(d.Data(), prev), false); err != nil {
+	if err := t.stepVersion(d, true); err != nil {
 		t.notify("Undo failed: "+err.Error(), ui.LevelError)
 		return
 	}
-	if nd := t.Active(); nd != nil {
-		nd.history = rest
-		nd.future = append(append([][]byte(nil), d.future...), current)
-		if len(nd.future) > historyLimit {
-			nd.future = nd.future[len(nd.future)-historyLimit:]
-		}
-		if len(rest) == 0 && nd.libraryPath == "" && nd.diskPath == "" {
-			nd.modified = false
-		}
+	if nd := t.Active(); nd != nil && len(nd.history) == 0 && nd.libraryPath == "" && nd.diskPath == "" {
+		nd.modified = false
 	}
 	t.notify("Undone", ui.LevelSuccess)
 }
@@ -447,21 +519,47 @@ func (t *Tool) redoTransform(gtx layout.Context) {
 		t.notify("Nothing to redo", ui.LevelInfo)
 		return
 	}
-	next := d.future[len(d.future)-1]
-	rest := d.future[:len(d.future)-1]
-	current := append([]byte(nil), d.Data()...)
-	if err := t.replaceData(next, nil, diffRemap(d.Data(), next), false); err != nil {
+	if err := t.stepVersion(d, false); err != nil {
 		t.notify("Redo failed: "+err.Error(), ui.LevelError)
 		return
 	}
-	if nd := t.Active(); nd != nil {
-		nd.future = rest
-		nd.history = append(append([][]byte(nil), d.history...), current)
-		if len(nd.history) > historyLimit {
-			nd.history = nd.history[len(nd.history)-historyLimit:]
-		}
-	}
 	t.notify("Redone", ui.LevelSuccess)
+}
+
+// stepVersion moves one version back (undo) or forward (redo). The version
+// shown now becomes a version file on the other stack; the target version
+// file becomes the document. Nothing is copied into memory.
+func (t *Tool) stepVersion(d *Document, undo bool) error {
+	from, to := d.history, d.future
+	if !undo {
+		from, to = d.future, d.history
+	}
+	target := from[len(from)-1]
+	cur, err := takeSnapshot(d)
+	if err != nil {
+		return err
+	}
+	rest := retainAll(from[:len(from)-1])
+	other := append(retainAll(to), cur)
+	if len(other) > historyLimit {
+		releaseAll(other[:len(other)-historyLimit])
+		other = other[len(other)-historyLimit:]
+	}
+	hist, future := rest, other
+	if !undo {
+		hist, future = other, rest
+	}
+	// Keep folds open across the step: offsets outside the changed span
+	// map straight across.
+	remapFor := func(nb []byte) func(int) (int, bool) { return diffRemap(d.Data(), nb) }
+	if err := t.installVersion(d, target.path, target.retain(), nil, remapFor, hist, future, nil); err != nil {
+		target.release()
+		cur.release()
+		releaseAll(rest)
+		releaseAll(other[:len(other)-1])
+		return err
+	}
+	return nil
 }
 
 // applyValueEdit replaces the selected value in Tree mode. Strings are edited
@@ -473,10 +571,6 @@ func (t *Tool) applyValueEdit(gtx layout.Context) {
 		return
 	}
 	n := row.Node
-	if d.Size() > transformLimit {
-		t.notify("Editing is limited to 32MB", ui.LevelWarning)
-		return
-	}
 	if !n.Kind.container() && n.End-n.Start > valueEditLimit {
 		// The field was left empty because the value is too long to load;
 		// applying it would replace the value with "".
@@ -508,10 +602,7 @@ func (t *Tool) applyValueEdit(gtx layout.Context) {
 		t.notify("No change", ui.LevelInfo)
 		return
 	}
-	next := make([]byte, 0, len(data)-(n.End-n.Start)+len(lit))
-	next = append(next, data[:n.Start]...)
-	next = append(next, lit...)
-	next = append(next, data[n.End:]...)
+	edit := spliceEdit{start: n.Start, end: n.End, ins: lit}
 	delta := len(lit) - (n.End - n.Start)
 	start, end := n.Start, n.End
 	remap := func(k int) (int, bool) {
@@ -524,7 +615,7 @@ func (t *Tool) applyValueEdit(gtx layout.Context) {
 		return 0, false
 	}
 	label := t.rowKey(d, row)
-	if err := t.replaceData(next, nil, remap, true); err != nil {
+	if err := t.replaceWith(edit.writeTo(data), nil, nil, remap, true); err != nil {
 		t.valueErr = err.Error()
 		return
 	}

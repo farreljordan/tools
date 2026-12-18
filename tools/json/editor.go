@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -29,7 +31,7 @@ func (t *Tool) applyDefaultView(d *Document) {
 		return
 	}
 	t.escapedSrc = d.EscapedSource() != nil
-	if d.Size() > 32<<20 {
+	if d.Size() > rawLimit {
 		t.rawView = false
 		t.editing = false
 		return
@@ -53,7 +55,7 @@ func (t *Tool) loadRawBuffer(d *Document) {
 	case t.rawEscaped && t.escapedSrc:
 		text = string(d.EscapedSource())
 		t.editing = false
-	case d.escapedView && !t.editing && d.Size() <= transformLimit:
+	case d.escapedView && !t.editing && d.Size() <= rawLimit:
 		out, _ := escapeString(d.Data())
 		text = string(out)
 		t.editing = false
@@ -79,10 +81,63 @@ func (t *Tool) rawEdited() {
 	text := t.rawArea.Editor.Text()
 	t.editDirty = text != t.editOriginal
 	t.pushSnapshot()
-	if len(text) <= 512<<10 {
-		t.editErr = validate([]byte(text))
-	}
+	t.checkRaw(text)
 	t.invalidate()
+}
+
+// rawCheckSync is the largest Raw text checked on every keystroke. Larger
+// texts are checked on a background goroutine once typing pauses, and the
+// result shows on the next frame (applyRawCheck).
+const (
+	rawCheckSync  = 512 << 10
+	rawCheckPause = 250 * time.Millisecond
+)
+
+// rawCheck is the result of a background check of the Raw text.
+type rawCheck struct {
+	mu    sync.Mutex
+	seq   int
+	ready bool
+	err   error
+}
+
+func (t *Tool) checkRaw(text string) {
+	t.rawChk.mu.Lock()
+	t.rawChk.seq++
+	seq := t.rawChk.seq
+	t.rawChk.ready = false
+	t.rawChk.mu.Unlock()
+	if len(text) <= rawCheckSync {
+		t.editErr = validate([]byte(text))
+		return
+	}
+	go func() {
+		time.Sleep(rawCheckPause)
+		t.rawChk.mu.Lock()
+		stale := t.rawChk.seq != seq
+		t.rawChk.mu.Unlock()
+		if stale {
+			return // more typing since; a newer check is pending
+		}
+		err := validate(unsafe.Slice(unsafe.StringData(text), len(text)))
+		t.rawChk.mu.Lock()
+		if t.rawChk.seq == seq {
+			t.rawChk.ready, t.rawChk.err = true, err
+		}
+		t.rawChk.mu.Unlock()
+		t.invalidate()
+	}()
+}
+
+// applyRawCheck moves a finished background check into editErr. It runs on
+// the UI goroutine every frame.
+func (t *Tool) applyRawCheck() {
+	t.rawChk.mu.Lock()
+	if t.rawChk.ready {
+		t.editErr = t.rawChk.err
+		t.rawChk.ready = false
+	}
+	t.rawChk.mu.Unlock()
 }
 
 // setDiffView opens the git-review diff of the current document against its
@@ -112,7 +167,7 @@ func (t *Tool) setRawView(gtx layout.Context, raw bool) {
 	if d == nil {
 		return
 	}
-	if raw && d.Size() > 32<<20 {
+	if raw && d.Size() > rawLimit {
 		t.setNotice("Raw view is limited to 32MB; this file stays in Tree view.", true)
 		return
 	}
@@ -192,7 +247,7 @@ func (t *Tool) enterEdit(gtx layout.Context) {
 	if d == nil {
 		return
 	}
-	if d.Size() > 32<<20 {
+	if d.Size() > rawLimit {
 		t.setNotice("Editing is limited to 32MB; this file stays read-only.", true)
 		return
 	}
@@ -237,13 +292,44 @@ func (t *Tool) toggleEscapedView(gtx layout.Context) {
 }
 
 // Raw text undo. Typing is grouped into bursts: a pause of more than
-// undoGroup starts a new undo step. Snapshots are bounded in count and bytes
-// so large documents cannot pile up copies.
+// undoGroup starts a new undo step. A step stores only what changed (where,
+// the text before, the text after), so even a large document keeps a long
+// history; the cap is on changed bytes, not document size.
 const (
 	undoGroup    = 600 * time.Millisecond
-	undoMaxSteps = 200
+	undoMaxSteps = 1000
 	undoMaxBytes = 64 << 20
 )
+
+// textEdit turns text A into text B by replacing old with new at byte at.
+type textEdit struct {
+	at       int
+	old, new string
+}
+
+func diffText(a, b string) textEdit {
+	pre := 0
+	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
+		suf++
+	}
+	return textEdit{at: pre, old: a[pre : len(a)-suf], new: b[pre : len(b)-suf]}
+}
+
+// back undoes e on text (which must be e's "after" text).
+func (e textEdit) back(text string) string {
+	return text[:e.at] + e.old + text[e.at+len(e.new):]
+}
+
+// forward redoes e on text (which must be e's "before" text).
+func (e textEdit) forward(text string) string {
+	return text[:e.at] + e.new + text[e.at+len(e.old):]
+}
+
+func (e textEdit) size() int { return len(e.old) + len(e.new) }
 
 func (t *Tool) pushSnapshot() {
 	text := t.rawArea.Editor.Text()
@@ -251,15 +337,19 @@ func (t *Tool) pushSnapshot() {
 		return
 	}
 	if len(t.undoStack) == 0 || time.Since(t.lastSnapAt) > undoGroup {
-		t.undoStack = append(t.undoStack, t.lastSnap)
-		total := 0
-		for _, s := range t.undoStack {
-			total += len(s)
-		}
-		for len(t.undoStack) > 1 && (len(t.undoStack) > undoMaxSteps || total > undoMaxBytes) {
-			total -= len(t.undoStack[0])
-			t.undoStack = t.undoStack[1:]
-		}
+		// A new burst: diff against the text it started from. Strings are
+		// immutable, so keeping it costs no copy.
+		t.groupStart = t.lastSnap
+		t.undoStack = append(t.undoStack, textEdit{})
+	}
+	t.undoStack[len(t.undoStack)-1] = diffText(t.groupStart, text)
+	total := 0
+	for _, e := range t.undoStack {
+		total += e.size()
+	}
+	for len(t.undoStack) > 1 && (len(t.undoStack) > undoMaxSteps || total > undoMaxBytes) {
+		total -= t.undoStack[0].size()
+		t.undoStack = t.undoStack[1:]
 	}
 	t.redoStack = t.redoStack[:0]
 	t.lastSnap = text
@@ -270,10 +360,10 @@ func (t *Tool) undo() bool {
 	if len(t.undoStack) == 0 {
 		return false
 	}
-	t.redoStack = append(t.redoStack, t.rawArea.Editor.Text())
-	text := t.undoStack[len(t.undoStack)-1]
+	e := t.undoStack[len(t.undoStack)-1]
 	t.undoStack = t.undoStack[:len(t.undoStack)-1]
-	t.setRawText(text)
+	t.redoStack = append(t.redoStack, e)
+	t.setRawText(e.back(t.rawArea.Editor.Text()))
 	return true
 }
 
@@ -281,10 +371,10 @@ func (t *Tool) redo() bool {
 	if len(t.redoStack) == 0 {
 		return false
 	}
-	t.undoStack = append(t.undoStack, t.rawArea.Editor.Text())
-	text := t.redoStack[len(t.redoStack)-1]
+	e := t.redoStack[len(t.redoStack)-1]
 	t.redoStack = t.redoStack[:len(t.redoStack)-1]
-	t.setRawText(text)
+	t.undoStack = append(t.undoStack, e)
+	t.setRawText(e.forward(t.rawArea.Editor.Text()))
 	return true
 }
 
@@ -306,9 +396,7 @@ func (t *Tool) setRawText(text string) {
 	t.lastSnap = text
 	t.lastSnapAt = time.Time{}
 	t.editDirty = text != t.editOriginal
-	if len(text) <= 512<<10 {
-		t.editErr = validate([]byte(text))
-	}
+	t.checkRaw(text)
 	t.invalidate()
 }
 
@@ -413,7 +501,7 @@ func (t *Tool) saveAction(gtx layout.Context) {
 			return
 		}
 		d.modified = false
-		d.base = nil
+		d.clearBase()
 		d.Touch()
 		t.notifySaved("Saved to " + filepath.Base(d.diskPath))
 	default:

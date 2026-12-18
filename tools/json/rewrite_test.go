@@ -111,18 +111,18 @@ func TestRewrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !json.Valid(res.Out) {
-				t.Fatalf("invalid output: %s", res.Out)
+			if !json.Valid(res.out()) {
+				t.Fatalf("invalid output: %s", res.out())
 			}
-			if got := compact(t, res.Out); got != c.want {
+			if got := compact(t, res.out()); got != c.want {
 				t.Fatalf("got\n%s\nwant\n%s", got, c.want)
 			}
 			if res.Count != c.count {
 				t.Fatalf("count = %d, want %d", res.Count, c.count)
 			}
 			// Formatting outside the edits is kept.
-			if !strings.HasPrefix(string(res.Out), "{\n  \"user\": ") || !strings.Contains(string(res.Out), "\n  \"items\": [") {
-				t.Fatalf("layout changed:\n%s", res.Out)
+			if !strings.HasPrefix(string(res.out()), "{\n  \"user\": ") || !strings.Contains(string(res.out()), "\n  \"items\": [") {
+				t.Fatalf("layout changed:\n%s", res.out())
 			}
 		})
 	}
@@ -143,21 +143,21 @@ func TestRewriteEscapesAndUnicode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(res.Out), `{"k\"ey":"a\"b <e> <e>","emoji":"😀 hi"}`; got != want {
+	if got, want := string(res.out()), `{"k\"ey":"a\"b <e> <e>","emoji":"😀 hi"}`; got != want {
 		t.Fatalf("got %s want %s", got, want)
 	}
 	res, err = rewrite([]byte(doc), rewriteOpts{Mode: rewriteRedact, Keys: []string{`k"ey`}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(res.Out), `{"k\"ey":"","emoji":"😀 hi"}`; got != want {
+	if got, want := string(res.out()), `{"k\"ey":"","emoji":"😀 hi"}`; got != want {
 		t.Fatalf("got %s want %s", got, want)
 	}
 	res, err = rewrite([]byte(doc), rewriteOpts{Mode: rewriteRedact, Keys: []string{`$["k\"ey"]`}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(res.Out), `{"k\"ey":"","emoji":"😀 hi"}`; got != want {
+	if got, want := string(res.out()), `{"k\"ey":"","emoji":"😀 hi"}`; got != want {
 		t.Fatalf("path: got %s want %s", got, want)
 	}
 }
@@ -174,13 +174,13 @@ func TestRewriteScalarsAndRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(res.Out) != c.want {
-			t.Fatalf("%s: got %s want %s", c.in, res.Out, c.want)
+		if string(res.out()) != c.want {
+			t.Fatalf("%s: got %s want %s", c.in, res.out(), c.want)
 		}
 	}
 	res, _ := rewrite([]byte(`{"a":1}`), rewriteOpts{Mode: rewriteValue, Keys: []string{"$"}, Value: []byte(`null`)})
-	if string(res.Out) != `null` {
-		t.Fatalf("root path: %s", res.Out)
+	if string(res.out()) != `null` {
+		t.Fatalf("root path: %s", res.out())
 	}
 }
 
@@ -198,8 +198,8 @@ func TestRewriteErrors(t *testing.T) {
 		t.Fatal("bad path accepted")
 	}
 	res, err := rewrite([]byte(`{"a":"b"}`), rewriteOpts{Mode: rewriteText, Find: "zzz"})
-	if err != nil || res.Count != 0 || string(res.Out) != `{"a":"b"}` {
-		t.Fatalf("no-op: %v %d %s", err, res.Count, res.Out)
+	if err != nil || res.Count != 0 || string(res.out()) != `{"a":"b"}` {
+		t.Fatalf("no-op: %v %d %s", err, res.Count, res.out())
 	}
 }
 
@@ -213,7 +213,7 @@ func TestRewriteRemap(t *testing.T) {
 	for _, key := range []string{`{"c"`, `[1,2]`} {
 		old := strings.Index(string(in), key)
 		nk, ok := remap(old)
-		if !ok || !strings.HasPrefix(string(res.Out[nk:]), key) {
+		if !ok || !strings.HasPrefix(string(res.out()[nk:]), key) {
 			t.Fatalf("remap %q: %d -> %d ok=%v", key, old, nk, ok)
 		}
 	}
@@ -386,7 +386,7 @@ func TestRedactPerType(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, _ := rewrite([]byte(`{"s":"x","n":5,"b":true,"z":null,"o":{"k":"v"}}`), o)
-	if got := string(res.Out); got != `{"s":"","n":0,"b":false,"z":null,"o":{"k":""}}` {
+	if got := string(res.out()); got != `{"s":"","n":0,"b":false,"z":null,"o":{"k":""}}` {
 		t.Fatalf("defaults: %s", got)
 	}
 	// Text to custom, numbers kept, objects by key emptied.
@@ -401,7 +401,7 @@ func TestRedactPerType(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, _ = rewrite([]byte(`{"s":"x","n":5,"b":true,"o":{"k":"v"}}`), o)
-	if got := string(res.Out); got != `{"s":"<gone>","n":5,"b":true,"o":{}}` {
+	if got := string(res.out()); got != `{"s":"<gone>","n":5,"b":true,"o":{}}` {
 		t.Fatalf("custom: %s", got)
 	}
 	// Custom number must be a number.

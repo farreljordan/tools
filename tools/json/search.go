@@ -520,9 +520,8 @@ func indexFold(hay []byte, lowerQ []byte) int {
 // whose structure broke there. Each hit is titled with its line and opens Raw at the match instead
 // of a tree node.
 func searchText(ctx context.Context, data, q []byte, from int, yield tool.Yield, mkHit func(int, []PathSeg, string) tool.Hit) bool {
-	const maxHits = 200
 	line, lineStart, counted := 1, 0, 0
-	for off, hits := from, 0; off < len(data) && hits < maxHits; hits++ {
+	for off := from; off < len(data); {
 		if ctx.Err() != nil {
 			return false
 		}

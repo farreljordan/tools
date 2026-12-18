@@ -16,7 +16,7 @@ import (
 
 const (
 	validateLimit = 48 << 20
-	pasteLimit    = 128 << 20
+	pasteLimit    = clipboardLimit // what the clipboard can hand over at once
 )
 
 func validate(data []byte) error {
@@ -264,7 +264,7 @@ func libraryDir() (string, error) {
 
 func openPasted(id uint64, raw []byte) (*Document, error) {
 	if len(raw) > pasteLimit {
-		return nil, &parseError{msg: "clipboard is larger than 128MB"}
+		return nil, &parseError{msg: "clipboard is larger than " + formatBytes(pasteLimit)}
 	}
 	payload, escaped, wasEscaped := normalizePaste(raw)
 	if len(payload) == 0 {
@@ -296,11 +296,9 @@ func openPasted(id uint64, raw []byte) (*Document, error) {
 	d.tempPath = path
 	slog.Info("json: pasted", "bytes", len(payload), "unescaped", wasEscaped)
 	if wasEscaped {
-		// Keep the original for the escaped-source view; cap it so a pathological
-		// clipboard cannot double memory.
-		if len(escaped) <= 16<<20 {
-			d.escapedSource = append([]byte(nil), escaped...)
-		}
+		// Keep the original for the escaped-source view. A paste is at most
+		// pasteLimit, so this is at most one extra copy of it.
+		d.escapedSource = append([]byte(nil), escaped...)
 		d.label = "Pasted (unescaped)"
 	} else {
 		d.label = "Pasted"
@@ -320,9 +318,6 @@ func (t *Tool) saveActiveAs(group, name string) error {
 	d := t.Active()
 	if d == nil {
 		return &parseError{msg: "no document is open"}
-	}
-	if d.Size() > 64<<20 {
-		return &parseError{msg: "documents over 64MB stay at their original path"}
 	}
 	dir, err := libraryDir()
 	if err != nil {
@@ -375,7 +370,7 @@ func (t *Tool) saveActiveAs(group, name string) error {
 	}
 	nd.Name = d.Name
 	nd.escapedSource = d.escapedSource
-	nd.history = d.history
+	nd.history = retainAll(d.history)
 	nd.escapedView, nd.escapeAt = d.escapedView, d.escapeAt
 	nd.diskPath = ""
 	nd.libraryPath = final

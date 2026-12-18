@@ -31,6 +31,8 @@ const (
 )
 
 func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
+	t.applyRawCheck()
+	t.continueExpand()
 	t.host = env.Host
 	if t.host != nil {
 		t.host.CaptureTab(env.Active && t.rawView && t.editing)
