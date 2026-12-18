@@ -588,13 +588,15 @@ func (t *Tool) docState(d *Document) (string, ui.Level) {
 		}
 		return label, level
 	}
-	if err := d.Err(); err != nil {
-		off, msg := parseOff(err)
-		line, col, _, _ := LineCol(d.Data(), off)
+	// Large files are checked off the UI goroutine the first time they are
+	// shown; the bar updates when the result is in.
+	d.checkInBackground(t.invalidate)
+	if err, line, col := d.ErrPos(); err != nil {
+		_, msg := parseOff(err)
 		return fmt.Sprintf("Invalid · line %d, col %d · %s", line, col, msg), ui.LevelError
 	}
-	if d.Size() > validateLimit {
-		return "Large file · indexed lazily", ui.LevelInfo
+	if !d.Checked() {
+		return "Large file · checking JSON…", ui.LevelInfo
 	}
 	if d.escapedView {
 		return "Valid JSON · Copy gives the escaped string", ui.LevelSuccess

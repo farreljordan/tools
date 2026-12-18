@@ -503,6 +503,15 @@ func loadUntil(d *Document, parent Node, start, limit int) bool {
 				break
 			}
 		}
+		if err == nil && !complete && d.Blocked(parent) && len(kids) < limit &&
+			len(kids) > 0 && kids[len(kids)-1].Start < start {
+			// The target sits after a child too large to measure while
+			// indexing: measure it now rather than hiding the siblings.
+			if d.ResolveBlocked(parent) != nil {
+				return false
+			}
+			continue
+		}
 		if err != nil || complete || len(kids) >= limit || len(kids) < want {
 			return false
 		}
@@ -702,6 +711,13 @@ func (t *Tool) loadMore(parent Node) {
 	if d == nil {
 		return
 	}
+	if d.Blocked(parent) {
+		if err := d.ResolveBlocked(parent); err != nil {
+			off, msg := parseOff(err)
+			line, col, _, _ := LineCol(d.Data(), off)
+			t.notify(fmt.Sprintf("Invalid JSON · line %d, col %d · %s", line, col, msg), ui.LevelError)
+		}
+	}
 	kids, _ := d.Children(parent)
 	_, _, _ = d.EnsureChildren(parent, len(kids)+indexChunk)
 	t.dirty = true
@@ -763,7 +779,7 @@ func (t *Tool) flatten(d *Document, n Node, parentStart, depth int) {
 	for _, c := range kids {
 		t.flatten(d, c, n.Start, depth+1)
 	}
-	if !complete && !d.Blocked(n) {
+	if !complete {
 		t.rows = append(t.rows, Row{Node: n, ParentStart: n.Start, Depth: n.Depth + 1, Kind: rowMore})
 	}
 	t.rows = append(t.rows, Row{Node: n, ParentStart: parentStart, Depth: n.Depth, Kind: rowClose})
@@ -791,7 +807,7 @@ func (t *Tool) flattenFocus(d *Document, n Node, parentStart, depth int) {
 	for _, c := range kids {
 		t.flatten(d, c, n.Start, depth+1)
 	}
-	if !complete && !d.Blocked(n) {
+	if !complete {
 		t.rows = append(t.rows, Row{Node: n, ParentStart: n.Start, Depth: n.Depth + 1, Kind: rowMore})
 	}
 	t.rows = append(t.rows, Row{Node: n, ParentStart: parentStart, Depth: n.Depth, Kind: rowClose})

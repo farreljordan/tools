@@ -40,6 +40,13 @@ type Document struct {
 	expanded map[int]bool
 	cached   int
 	parseErr error
+	// valState tracks the full syntax check of files over validateLimit,
+	// which runs in the background (see checkInBackground).
+	valState valState
+	// errPos caches where parseErr sits (line, column) so the status bar
+	// does not recount lines every frame.
+	errPosFor       error
+	errLine, errCol int
 
 	tempPath      string
 	escapedSource []byte
@@ -69,6 +76,14 @@ type Document struct {
 	// Save writes back there instead of asking for a Library folder.
 	diskPath string
 }
+
+type valState uint8
+
+const (
+	valPending valState = iota // large file, not checked yet
+	valRunning
+	valDone
+)
 
 type childrenCache struct {
 	children []Node
@@ -147,7 +162,10 @@ func openDocument(id uint64, path string) (*Document, error) {
 	d.rootValid = true
 	d.expanded[root.Start] = true
 	if size <= validateLimit {
-		d.parseErr = validate(data)
+		if d.parseErr == nil {
+			d.parseErr = validate(data)
+		}
+		d.valState = valDone
 	}
 	return d, nil
 }
@@ -183,6 +201,68 @@ func (d *Document) DisplayName() string {
 	default:
 		return filepath.Base(d.Path)
 	}
+}
+
+// checkInBackground runs the full syntax check of a file too large to check
+// while opening, without blocking the UI. It runs once per document and
+// pins the mapping while it reads; done is called when the result is in.
+// The bytes of a Document never change (edits make a new one), so reading
+// them from another goroutine is safe.
+func (d *Document) checkInBackground(done func()) {
+	d.cacheMu.Lock()
+	if d.valState != valPending {
+		d.cacheMu.Unlock()
+		return
+	}
+	d.valState = valRunning
+	d.cacheMu.Unlock()
+	if !d.retain() {
+		return
+	}
+	go func() {
+		defer d.release()
+		err := validate(d.data)
+		d.cacheMu.Lock()
+		d.valState = valDone
+		if d.parseErr == nil {
+			d.parseErr = err
+		}
+		d.cacheMu.Unlock()
+		if done != nil {
+			done()
+		}
+	}()
+}
+
+// ErrPos returns the current error with its line and column, computed once
+// per error.
+func (d *Document) ErrPos() (err error, line, col int) {
+	d.cacheMu.Lock()
+	err = d.parseErr
+	if err == nil {
+		d.cacheMu.Unlock()
+		return nil, 0, 0
+	}
+	if d.errPosFor == err {
+		line, col = d.errLine, d.errCol
+		d.cacheMu.Unlock()
+		return err, line, col
+	}
+	d.cacheMu.Unlock()
+	off, _ := parseOff(err)
+	line, col, _, _ = LineCol(d.data, off)
+	d.cacheMu.Lock()
+	d.errPosFor, d.errLine, d.errCol = err, line, col
+	d.cacheMu.Unlock()
+	return err, line, col
+}
+
+// Checked reports whether the full syntax check has finished, so a nil Err
+// means the whole document is valid JSON.
+func (d *Document) Checked() bool {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	return d.valState == valDone
 }
 
 func (d *Document) Err() error {
@@ -431,6 +511,11 @@ func (d *Document) LoadAll(parent Node) ([]Node, error) {
 		if done {
 			return ch, nil
 		}
+		if d.Blocked(parent) {
+			if err := d.ResolveBlocked(parent); err != nil {
+				return ch, err
+			}
+		}
 	}
 }
 
@@ -449,6 +534,11 @@ func (d *Document) EnsureUntil(parent Node, start int) (Node, bool, error) {
 		if done {
 			return Node{}, false, nil
 		}
+		if d.Blocked(parent) {
+			if err := d.ResolveBlocked(parent); err != nil {
+				return Node{}, false, err
+			}
+		}
 	}
 }
 
@@ -458,6 +548,32 @@ func (d *Document) cachedChildren(parent Node) []Node {
 	if c := d.caches[parent.Start]; c != nil {
 		return c.children
 	}
+	return nil
+}
+
+// ResolveBlocked measures the child that stopped indexing (a nested container
+// too large to measure while listing its siblings) so the siblings after it
+// can be indexed. It walks that child once at memory speed, so it runs on an
+// explicit request (load more, jump to a match), never on every frame.
+func (d *Document) ResolveBlocked(parent Node) error {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	c := d.caches[parent.Start]
+	if c == nil || !c.blocked || len(c.children) == 0 {
+		return nil
+	}
+	last := &c.children[len(c.children)-1]
+	end, err := skipComposite(d.data, last.Start)
+	if err != nil {
+		c.err = err
+		d.parseErr = err
+		c.complete = true
+		c.blocked = false
+		return err
+	}
+	last.End = end
+	c.next = end
+	c.blocked = false
 	return nil
 }
 

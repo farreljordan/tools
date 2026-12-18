@@ -219,7 +219,7 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 	root := d.root
 	qb := []byte(q)
 	if d.Err() != nil {
-		return searchText(ctx, data, qb, yield, mkHit)
+		return searchText(ctx, data, qb, 0, yield, mkHit)
 	}
 	if !root.Kind.container() {
 		if matchValue(data[root.Start:root.End], root.Kind, qb, scratch) {
@@ -238,6 +238,10 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 	const dropWindow = 64 << 20
 	steps := 0
 
+	// Malformed JSON (a large file not fully checked yet, or one that
+	// broke mid-way) must not end the search silently at the bad byte: the
+	// rest of the file is still searched as text, from where the structure
+	// stopped making sense.
 	for len(stack) > 0 {
 		if steps&1023 == 0 && ctx.Err() != nil {
 			return false
@@ -246,7 +250,7 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 		top := &stack[len(stack)-1]
 		i = skipSpace(data, i)
 		if i >= len(data) {
-			return true
+			return searchText(ctx, data, qb, i, yield, mkHit)
 		}
 		if data[i] == top.kind.closeByte() {
 			i++
@@ -255,33 +259,33 @@ func searchDocument(t *Tool, ctx context.Context, d *Document, q string, scratch
 		}
 		if top.count > 0 {
 			if data[i] != ',' {
-				return true
+				return searchText(ctx, data, qb, i, yield, mkHit)
 			}
 			i = skipSpace(data, i+1)
 			if i >= len(data) {
-				return true
+				return searchText(ctx, data, qb, i, yield, mkHit)
 			}
 		}
 		keyStart, keyEnd := -1, -1
 		if top.kind == Object {
 			if data[i] != '"' {
-				return true
+				return searchText(ctx, data, qb, i, yield, mkHit)
 			}
 			end, err := skipStringFast(data, i)
 			if err != nil {
-				return true
+				return searchText(ctx, data, qb, i, yield, mkHit)
 			}
 			keyStart, keyEnd = i, end
 			i = skipSpace(data, end)
 			if i >= len(data) || data[i] != ':' {
-				return true
+				return searchText(ctx, data, qb, i, yield, mkHit)
 			}
 			i = skipSpace(data, i+1)
 		}
 		valStart := i
 		kind, end, err := valueHeaderFast(data, valStart)
 		if err != nil {
-			return true
+			return searchText(ctx, data, qb, i, yield, mkHit)
 		}
 		keyHit := false
 		if keyStart >= 0 && containsString(data[keyStart:keyEnd], qb, scratch) {
@@ -512,12 +516,13 @@ func indexFold(hay []byte, lowerQ []byte) int {
 
 // searchText is the fallback for documents that are not valid JSON yet: a
 // plain case-insensitive scan, so search keeps working while a file is being
-// fixed. Each hit is titled with its line and opens Raw at the match instead
+// fixed. It starts at from: searchDocument hands over the rest of a file
+// whose structure broke there. Each hit is titled with its line and opens Raw at the match instead
 // of a tree node.
-func searchText(ctx context.Context, data, q []byte, yield tool.Yield, mkHit func(int, []PathSeg, string) tool.Hit) bool {
+func searchText(ctx context.Context, data, q []byte, from int, yield tool.Yield, mkHit func(int, []PathSeg, string) tool.Hit) bool {
 	const maxHits = 200
 	line, lineStart, counted := 1, 0, 0
-	for off, hits := 0, 0; off < len(data) && hits < maxHits; hits++ {
+	for off, hits := from, 0; off < len(data) && hits < maxHits; hits++ {
 		if ctx.Err() != nil {
 			return false
 		}

@@ -191,6 +191,8 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 				msg := fmt.Sprintf("… load %d more", indexChunk)
 				if done {
 					msg = "…"
+				} else if d.Blocked(row.Node) {
+					msg = fmt.Sprintf("… %d loaded, more after a large entry (Enter)", len(kids))
 				} else if len(kids) > 0 {
 					msg = fmt.Sprintf("… %d loaded, %d more (Enter)", len(kids), indexChunk)
 				}

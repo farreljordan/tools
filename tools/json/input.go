@@ -103,18 +103,14 @@ func LineCol(data []byte, off int) (line, col, start, end int) {
 	if off > len(data) {
 		off = len(data)
 	}
-	line = 1
-	start = 0
-	for i := 0; i < off; i++ {
-		if data[i] == '\n' {
-			line++
-			start = i + 1
-		}
-	}
+	// bytes.Count and IndexByte are vectorised: this stays fast on errors
+	// deep inside multi-gigabyte files.
+	line = 1 + bytes.Count(data[:off], []byte{'\n'})
+	start = bytes.LastIndexByte(data[:off], '\n') + 1
 	col = off - start + 1
-	end = start
-	for end < len(data) && data[end] != '\n' {
-		end++
+	end = len(data)
+	if i := bytes.IndexByte(data[start:], '\n'); i >= 0 {
+		end = start + i
 	}
 	return
 }

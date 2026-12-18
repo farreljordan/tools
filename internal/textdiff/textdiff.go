@@ -72,50 +72,35 @@ func middle(a, b []string) []Line {
 		}
 		return out
 	}
-	if len(a)*len(b) > 1_000_000 {
-		out := make([]Line, 0, len(a)+len(b))
-		for _, s := range a {
-			out = append(out, Line{Kind: Delete, Text: s})
-		}
-		for _, s := range b {
-			out = append(out, Line{Kind: Insert, Text: s})
+	ids := make(map[string]int, len(a)+len(b))
+	intern := func(lines []string) []int {
+		out := make([]int, len(lines))
+		for i, l := range lines {
+			id, ok := ids[l]
+			if !ok {
+				id = len(ids)
+				ids[l] = id
+			}
+			out[i] = id
 		}
 		return out
 	}
-	dp := make([][]int, len(a)+1)
-	for i := range dp {
-		dp[i] = make([]int, len(b)+1)
-	}
-	for i := 1; i <= len(a); i++ {
-		for j := 1; j <= len(b); j++ {
-			if a[i-1] == b[j-1] {
-				dp[i][j] = dp[i-1][j-1] + 1
-			} else if dp[i-1][j] >= dp[i][j-1] {
-				dp[i][j] = dp[i-1][j]
-			} else {
-				dp[i][j] = dp[i][j-1]
-			}
-		}
-	}
-	var rev []Line
-	i, j := len(a), len(b)
-	for i > 0 || j > 0 {
+	ca, cb := markChanges(intern(a), intern(b))
+	out := make([]Line, 0, max(len(a), len(b)))
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
 		switch {
-		case i > 0 && j > 0 && a[i-1] == b[j-1]:
-			rev = append(rev, Line{Kind: Context, Text: a[i-1]})
-			i--
-			j--
-		case i > 0 && (j == 0 || dp[i-1][j] > dp[i][j-1]):
-			rev = append(rev, Line{Kind: Delete, Text: a[i-1]})
-			i--
+		case i < len(a) && ca[i]:
+			out = append(out, Line{Kind: Delete, Text: a[i]})
+			i++
+		case j < len(b) && cb[j]:
+			out = append(out, Line{Kind: Insert, Text: b[j]})
+			j++
 		default:
-			rev = append(rev, Line{Kind: Insert, Text: b[j-1]})
-			j--
+			out = append(out, Line{Kind: Context, Text: a[i]})
+			i++
+			j++
 		}
-	}
-	out := make([]Line, 0, len(rev))
-	for k := len(rev) - 1; k >= 0; k-- {
-		out = append(out, rev[k])
 	}
 	return out
 }
@@ -128,7 +113,7 @@ type Seg struct {
 
 // InlineSegs aligns a (old) and b (new) rune by rune and returns the two
 // aligned sequences; Changed marks the characters that differ. Common prefixes
-// and suffixes are matched before the LCS so a change at the end of a line is
+// and suffixes are matched before the alignment so a change at the end of a line is
 // not reported at the start (e.g. aaa -> aaA changes the last a, not the first).
 func InlineSegs(a, b string) (del, ins []Seg) {
 	ar, br := []rune(a), []rune(b)
@@ -156,53 +141,29 @@ func InlineSegs(a, b string) (del, ins []Seg) {
 	add(&del, string(ar[:pre]), false)
 	add(&ins, string(br[:pre]), false)
 
-	if len(midA)*len(midB) > 4_000_000 {
-		add(&del, string(midA), true)
-		add(&ins, string(midB), true)
-	} else {
-		// dp LCS over the middle runes.
-		dp := make([][]int, len(midA)+1)
-		for i := range dp {
-			dp[i] = make([]int, len(midB)+1)
+	runeIDs := func(rs []rune) []int {
+		out := make([]int, len(rs))
+		for i, r := range rs {
+			out[i] = int(r)
 		}
-		for i := 1; i <= len(midA); i++ {
-			for j := 1; j <= len(midB); j++ {
-				if midA[i-1] == midB[j-1] {
-					dp[i][j] = dp[i-1][j-1] + 1
-				} else if dp[i-1][j] >= dp[i][j-1] {
-					dp[i][j] = dp[i-1][j]
-				} else {
-					dp[i][j] = dp[i][j-1]
-				}
-			}
+		return out
+	}
+	ca, cb := markChanges(runeIDs(midA), runeIDs(midB))
+	for i := 0; i < len(midA); {
+		j := i
+		for j < len(midA) && ca[j] == ca[i] {
+			j++
 		}
-		type raw struct {
-			r       rune
-			changed bool
+		add(&del, string(midA[i:j]), ca[i])
+		i = j
+	}
+	for i := 0; i < len(midB); {
+		j := i
+		for j < len(midB) && cb[j] == cb[i] {
+			j++
 		}
-		var ra, rb []raw
-		i, j := len(midA), len(midB)
-		for i > 0 || j > 0 {
-			switch {
-			case i > 0 && j > 0 && midA[i-1] == midB[j-1]:
-				ra = append(ra, raw{midA[i-1], false})
-				rb = append(rb, raw{midB[j-1], false})
-				i--
-				j--
-			case i > 0 && (j == 0 || dp[i-1][j] > dp[i][j-1]):
-				ra = append(ra, raw{midA[i-1], true})
-				i--
-			default:
-				rb = append(rb, raw{midB[j-1], true})
-				j--
-			}
-		}
-		for k := len(ra) - 1; k >= 0; k-- {
-			add(&del, string(ra[k].r), ra[k].changed)
-		}
-		for k := len(rb) - 1; k >= 0; k-- {
-			add(&ins, string(rb[k].r), rb[k].changed)
-		}
+		add(&ins, string(midB[i:j]), cb[i])
+		i = j
 	}
 
 	add(&del, string(ar[len(ar)-suf:]), false)
