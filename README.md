@@ -3,11 +3,277 @@
 One fast desktop window for small utilities. Go + [Gio](https://gioui.org),
 GPU-rendered, no webview and no HTML.
 
-Ships with **JSON**, **Base64** and **Diff**. The shell owns the rail, routing, theme,
-keyboard focus, global search and toasts; each tool is a small module behind
-`tool.Tool`.
+Ships with **JSON**, **Base64** and **Diff**.
 
 ![JSON tree view](docs/screenshot-json.png)
+
+## Install
+
+Every code block below is **one command**: copy a block, paste it into a
+terminal, run it, then move on to the next block. Where there is a choice
+(Apple silicon or Intel, x64 or ARM), run **only** the block for your
+computer.
+
+All downloads are on the
+[latest release page](https://github.com/farreljordan/tools/releases/latest).
+
+### macOS
+
+**Download (recommended).** Download the disk image for your Mac:
+
+- Apple silicon (M1 and later):
+  [Tools-macos-arm64.dmg](https://github.com/farreljordan/tools/releases/latest/download/Tools-macos-arm64.dmg)
+- Intel:
+  [Tools-macos-amd64.dmg](https://github.com/farreljordan/tools/releases/latest/download/Tools-macos-amd64.dmg)
+
+Open it and drag **Tools** onto **Applications**, then open Tools from
+Launchpad or Spotlight. To keep it in the Dock, right-click its Dock icon →
+*Options → Keep in Dock*.
+
+Tools is not notarized by Apple, so the first time you open it macOS blocks
+it. Go to *System Settings → Privacy & Security*, scroll down and click
+**Open Anyway** (on macOS 14 and earlier you can also right-click Tools →
+*Open* → *Open*). Or allow it with this command:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tools.app
+```
+
+**Terminal.** Download the app. On Apple silicon:
+
+```sh
+curl -fL -o /tmp/Tools.zip https://github.com/farreljordan/tools/releases/latest/download/Tools-macos-arm64.zip
+```
+
+On Intel:
+
+```sh
+curl -fL -o /tmp/Tools.zip https://github.com/farreljordan/tools/releases/latest/download/Tools-macos-amd64.zip
+```
+
+Put it in Applications (apps downloaded this way open without the warning):
+
+```sh
+ditto -x -k /tmp/Tools.zip /Applications
+```
+
+**From source.** Needs Go 1.24+ and Git:
+
+```sh
+git clone https://github.com/farreljordan/tools.git
+```
+
+```sh
+cd tools
+```
+
+```sh
+git checkout "$(git describe --tags --abbrev=0)"
+```
+
+```sh
+make install
+```
+
+The `git checkout` line picks the newest release so the app knows its version
+and can update itself. If the repository has no `vX.Y.Z` tag yet it fails:
+skip it, and you get a `dev` build that works but never offers updates.
+
+`make install` builds `dist/Tools.app` and copies it to `/Applications`. To
+install for your user only instead:
+
+```sh
+make install INSTALL_DIR=~/Applications
+```
+
+### Windows
+
+**Download (recommended).** Download the setup for your PC and run it:
+
+- Most PCs (Intel or AMD, x64):
+  [Tools-Setup-windows-amd64.exe](https://github.com/farreljordan/tools/releases/latest/download/Tools-Setup-windows-amd64.exe)
+- ARM PCs (Snapdragon):
+  [Tools-Setup-windows-arm64.exe](https://github.com/farreljordan/tools/releases/latest/download/Tools-Setup-windows-arm64.exe)
+
+It installs for your user only, without admin rights, adds Tools to the
+Start menu (optionally the desktop), and lists it in *Settings → Apps →
+Installed apps* so it uninstalls like any other app. Search *Tools* in Start
+to open it; right-click it → *Pin to taskbar* to keep it there.
+
+Tools is not code-signed, so Windows may show *"Windows protected your PC"*
+when you run the setup: click **More info → Run anyway**.
+
+**PowerShell.** Download the setup. On most PCs (x64):
+
+```powershell
+Invoke-WebRequest https://github.com/farreljordan/tools/releases/latest/download/Tools-Setup-windows-amd64.exe -OutFile "$env:TEMP\Tools-Setup.exe"
+```
+
+On ARM PCs:
+
+```powershell
+Invoke-WebRequest https://github.com/farreljordan/tools/releases/latest/download/Tools-Setup-windows-arm64.exe -OutFile "$env:TEMP\Tools-Setup.exe"
+```
+
+Run it:
+
+```powershell
+Start-Process "$env:TEMP\Tools-Setup.exe"
+```
+
+**From source.** Needs Go 1.24+ and Git:
+
+```powershell
+git clone https://github.com/farreljordan/tools.git
+```
+
+```powershell
+cd tools
+```
+
+```powershell
+git checkout (git describe --tags --abbrev=0)
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+This installs to `%LOCALAPPDATA%\Programs\Tools` with a Start menu shortcut,
+without admin rights. For a desktop shortcut too:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Desktop
+```
+
+### Linux
+
+**Download (recommended).** Download the app. On x86-64 (most PCs):
+
+```sh
+curl -fL -o /tmp/Tools.tar.gz https://github.com/farreljordan/tools/releases/latest/download/Tools-linux-amd64.tar.gz
+```
+
+On ARM64:
+
+```sh
+curl -fL -o /tmp/Tools.tar.gz https://github.com/farreljordan/tools/releases/latest/download/Tools-linux-arm64.tar.gz
+```
+
+Unpack it:
+
+```sh
+tar -xzf /tmp/Tools.tar.gz -C /tmp
+```
+
+Install it:
+
+```sh
+/tmp/Tools/install.sh
+```
+
+This installs for your user only, without root: Tools appears in your app
+launcher with its icon, and `tools` runs it from a terminal (if
+`~/.local/bin` is on your `PATH`).
+
+Tools needs the graphics libraries every desktop already has. On a minimal
+Debian or Ubuntu system, if it does not start:
+
+```sh
+sudo apt install libwayland-egl1 libxkbcommon-x11-0 libegl1 libgles2 libx11-xcb1 libxcursor1 libvulkan1
+```
+
+**From source.** Needs Go 1.24+, Git and Gio's development libraries. On
+Debian or Ubuntu:
+
+```sh
+sudo apt install gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+```
+
+```sh
+git clone https://github.com/farreljordan/tools.git
+```
+
+```sh
+cd tools
+```
+
+```sh
+git checkout "$(git describe --tags --abbrev=0)"
+```
+
+```sh
+make install
+```
+
+## Update
+
+**In the app.** Tools checks for a new release 5 seconds after it starts and
+then once a day. When one is out, an **Update to vX.Y.Z** button appears at
+the bottom left of the sidebar (also in *Settings → Updates*). Click it:
+Tools downloads the new version, checks it against the release's
+`checksums.txt`, replaces itself and restarts.
+
+This works on macOS, Windows and Linux for copies installed as described
+above. If this copy cannot replace itself (for example it lives in a folder
+you cannot write to), the button says **Download vX.Y.Z** and opens the
+release page instead. A build from an untagged commit reports itself as
+`dev` and never checks for updates.
+
+**By hand.** Install the new version the same way you installed it: drag the
+new `Tools.app` from the disk image onto Applications and choose *Replace*
+(macOS), run the new setup (Windows), or repeat the Linux download, unpack
+and install commands. Your settings and Library are kept.
+
+**From source.** In your `tools` folder, get the new release tags:
+
+```sh
+git fetch --tags
+```
+
+Switch to the newest one:
+
+```sh
+git checkout "$(git describe --tags "$(git rev-list --tags --max-count=1)")"
+```
+
+Then run the install command for your OS again (`make install`, or the
+`install-windows.ps1` command on Windows).
+
+**Turning checks off.** Switch off *Check for updates automatically* in
+Settings to stop background checks (*Check now* still works). Set the
+environment variable `TOOLS_NO_UPDATE_CHECK=1` to disable checks entirely.
+
+## Uninstall
+
+**macOS.** Drag **Tools** from Applications to the Trash, or:
+
+```sh
+rm -rf /Applications/Tools.app
+```
+
+**Windows.** *Settings → Apps → Installed apps → Tools → Uninstall*, or:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Tools\unins000.exe"
+```
+
+If you installed from source with the script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
+```
+
+**Linux.**
+
+```sh
+~/.local/share/tools/install.sh --uninstall
+```
+
+## About
+
+The shell owns the rail, routing, theme, keyboard focus, global search and
+toasts; each tool is a small module behind `tool.Tool`.
 
 ## Build
 
@@ -59,62 +325,13 @@ make windows  native Windows build (fails on other hosts)
 make macos    native macOS build (fails on other hosts)
 make gates    Linux/Xvfb measurement scripts
 make shots    headless workflow + screenshots (TOOLS_SHOTS=docs/shots)
-make app      package as an app with icon: dist/Tools.app or dist\Tools.exe
-make install  package and install like any other app
-make uninstall
-make package  build the release asset (dist/Tools-macos-<arch>.zip)
+make app        package as an app with icon (dist/Tools.app, dist\Tools.exe, dist/Tools/)
+make install    package and install like any other app (see Install)
+make uninstall  remove what install added
+make package    build the updater's release asset for this OS
+make dmg        macOS: build the drag-to-Applications disk image
+make installer  Windows: build the setup .exe (needs Inno Setup 6.3+)
 ```
-
-## Install as an app
-
-Instead of double-clicking `bin/tools`, install **Tools** so it lives with your
-other apps, with its own icon (`appicon.png`). Packaging uses Gio's `gogio`,
-which the commands below install on first use.
-
-### macOS
-
-```sh
-make install
-```
-
-This builds `dist/Tools.app` and copies it to `/Applications`. Open it from
-Launchpad or Spotlight, and right-click its Dock icon → *Options → Keep in Dock*.
-Use `make install INSTALL_DIR=~/Applications` to install it for your user only.
-
-### Windows (PowerShell)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
-```
-
-This builds `dist\Tools.exe` (icon embedded, no console window) and installs it
-to `%LOCALAPPDATA%\Programs\Tools` with a Start menu shortcut. No admin rights
-are needed. Search *Tools* in Start and pin it. Add `-Desktop` for a desktop
-shortcut, or `-Uninstall` to remove it. With `make` on Windows,
-`make install` runs the same script.
-
-Installing from a checkout builds the version tagged on `HEAD`, or `dev` when
-the commit has no `vX.Y.Z` tag. Dev builds never offer updates; re-run the
-install command after pulling to refresh them.
-
-## Updates
-
-Release builds check
-[GitHub Releases](https://github.com/farreljordan/tools/releases) for a newer
-version 5 seconds after start and then once a day. When one is out, a toast
-says so and **Settings → Updates** offers **Install and restart**. That
-downloads this computer's file, checks it against the release's
-`checksums.txt`, swaps it in place of the running app and restarts:
-
-- **macOS** replaces the `Tools.app` you are running (it must be the installed
-  bundle, not `bin/tools`, and its folder must be writable).
-- **Windows** renames the running `Tools.exe` to `Tools.exe.old`, puts the new
-  one in its place and deletes the old one on the next start.
-
-Turn off *Check for updates automatically* in Settings to stop the background
-checks; **Check now** still works. Set `TOOLS_NO_UPDATE_CHECK=1` to disable
-checks entirely, or `TOOLS_UPDATE_URL` to point at a test server that answers
-like GitHub's `releases/latest` API.
 
 ## Releasing
 
@@ -129,13 +346,16 @@ git push origin v1.2.0
 ```
 
 [`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the
-tests, builds on macOS and Windows runners, and publishes a GitHub Release
-(notes generated from the commits) with:
+tests, builds on macOS, Windows and Linux runners, and publishes a GitHub
+Release (notes generated from the commits) with:
 
 ```text
-Tools-macos-arm64.zip    Tools-macos-amd64.zip
-Tools-windows-amd64.exe  Tools-windows-arm64.exe
-checksums.txt
+Tools-macos-arm64.dmg          Tools-macos-amd64.dmg            install by hand
+Tools-Setup-windows-amd64.exe  Tools-Setup-windows-arm64.exe    install by hand
+Tools-linux-amd64.tar.gz       Tools-linux-arm64.tar.gz         install by hand, and updater
+Tools-macos-arm64.zip          Tools-macos-amd64.zip            updater
+Tools-windows-amd64.exe        Tools-windows-arm64.exe          updater
+checksums.txt                                                   updater (sha256)
 ```
 
 Installed apps pick it up on their next check. Use
@@ -143,13 +363,36 @@ Installed apps pick it up on their next check. Use
 features, `v2.0.0` for breaking changes. A tag with a suffix such as
 `v1.3.0-rc.1` is published as a pre-release, which apps do not update to.
 
-To build a release asset locally: `make package VERSION=v1.2.0` (macOS) or
-`scripts\install-windows.ps1 -BuildOnly -Release -Version v1.2.0` (Windows).
+To build the release files locally, on macOS (updater zip, then disk image):
+
+```sh
+make package VERSION=v1.2.0
+```
+
+```sh
+make dmg VERSION=v1.2.0
+```
+
+On Windows (updater exe and setup; the setup needs Inno Setup 6.3+):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly -Release -Installer -Version v1.2.0
+```
+
+On Linux:
+
+```sh
+make package VERSION=v1.2.0
+```
+
+Set `TOOLS_UPDATE_URL` to point the app at a test server that answers like
+GitHub's `releases/latest` API.
 
 The builds are not code-signed. Updates installed from the app are not
 flagged as downloads, so they open without warnings; the first copy someone
 downloads in a browser gets the usual Gatekeeper or SmartScreen prompt
-(macOS: right-click → *Open*; Windows: *More info → Run anyway*).
+(macOS: *System Settings → Privacy & Security → Open Anyway*; Windows:
+*More info → Run anyway*).
 
 ## JSON
 

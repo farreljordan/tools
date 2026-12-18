@@ -2,12 +2,18 @@
 #
 #   git tag v1.2.0 && git push origin v1.2.0
 #
-# Builds on real macOS and Windows runners (the Makefile has no cross-compile
-# promise), then creates the GitHub Release with the assets the in-app
-# updater looks for (internal/update):
+# Builds on real macOS, Windows and Linux runners (the Makefile has no
+# cross-compile promise), then creates the GitHub Release.
 #
-#   Tools-macos-arm64.zip  Tools-macos-amd64.zip
-#   Tools-windows-amd64.exe  Tools-windows-arm64.exe
+# What people download and install by hand:
+#
+#   Tools-macos-arm64.dmg  Tools-macos-amd64.dmg          drag to Applications
+#   Tools-Setup-windows-amd64.exe  Tools-Setup-windows-arm64.exe   setup wizard
+#   Tools-linux-amd64.tar.gz  Tools-linux-arm64.tar.gz    unpack, ./install.sh
+#
+# What the in-app updater downloads (internal/update):
+#
+#   Tools-macos-<arch>.zip  Tools-windows-<arch>.exe  Tools-linux-<arch>.tar.gz
 #   checksums.txt          (sha256, verified before installing)
 name: release
 
@@ -39,12 +45,16 @@ jobs:
           go-version-file: go.mod
       - name: Package
         run: |
-          make package VERSION="$GITHUB_REF_NAME" ARCH=arm64
-          make package VERSION="$GITHUB_REF_NAME" ARCH=amd64
+          for arch in arm64 amd64; do
+            make package VERSION="$GITHUB_REF_NAME" ARCH=$arch
+            make dmg VERSION="$GITHUB_REF_NAME" ARCH=$arch
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/Tools-macos-*.zip
+          path: |
+            dist/Tools-macos-*.zip
+            dist/Tools-macos-*.dmg
           if-no-files-found: error
 
   windows:
@@ -55,19 +65,51 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup --no-progress -y
       - name: Package
         shell: powershell
         run: |
-          .\scripts\install-windows.ps1 -BuildOnly -Release -Version $env:GITHUB_REF_NAME -Arch amd64
-          .\scripts\install-windows.ps1 -BuildOnly -Release -Version $env:GITHUB_REF_NAME -Arch arm64
+          .\scripts\install-windows.ps1 -BuildOnly -Release -Installer -Version $env:GITHUB_REF_NAME -Arch amd64
+          .\scripts\install-windows.ps1 -BuildOnly -Release -Installer -Version $env:GITHUB_REF_NAME -Arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Tools-windows-*.exe
+          path: |
+            dist/Tools-windows-*.exe
+            dist/Tools-Setup-windows-*.exe
+          if-no-files-found: error
+
+  linux:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Gio system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+      - name: Package
+        run: make package VERSION="$GITHUB_REF_NAME" ARCH=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/Tools-linux-*.tar.gz
           if-no-files-found: error
 
   release:
-    needs: [macos, windows]
+    needs: [macos, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

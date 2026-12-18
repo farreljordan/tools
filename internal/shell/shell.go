@@ -69,6 +69,7 @@ type App struct {
 	customizeOpen  bool
 	settings       settingsPage
 	settingsClick  widget.Clickable
+	updateClick    widget.Clickable
 	customizeSel   int
 	custRow        []widget.Clickable
 	custUp         []widget.Clickable
@@ -468,6 +469,9 @@ func (a *App) rail(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: gtx.Constraints.Min}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.railUpdate(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return a.railFooter(gtx)

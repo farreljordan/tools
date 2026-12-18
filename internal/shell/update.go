@@ -135,7 +135,7 @@ func (a *App) checkForUpdate(manual bool) {
 		a.upd.rel = rel
 		if a.upd.notified != rel.Tag {
 			a.upd.notified = rel.Tag
-			toast = fmt.Sprintf("Tools %s is available · Settings → Updates", rel.Tag)
+			toast = fmt.Sprintf("Tools %s is available · Update from the bottom of the sidebar", rel.Tag)
 		}
 		slog.Info("update: available", "current", version.Current(), "latest", rel.Tag)
 	default:
@@ -199,6 +199,7 @@ func (a *App) installUpdate() {
 			fail(err)
 			return
 		}
+		update.Installed(rel.Tag)
 		slog.Info("update: installed, restarting", "tag", rel.Tag)
 		if err := relaunch(); err != nil {
 			// The new version is in place; it just did not start itself.
@@ -284,6 +285,67 @@ func installHint(err error) string {
 		return "Download it from the release page."
 	}
 	return err.Error()
+}
+
+// railUpdate draws the update button at the bottom of the rail, above the
+// footer. It only appears once a newer release has been found (or while one
+// is downloading or installing), so the rail stays quiet otherwise. Where
+// this copy can replace itself it installs and restarts; otherwise (a copy
+// not installed with make install, say) it opens the release page.
+func (a *App) railUpdate(gtx layout.Context) layout.Dimensions {
+	s := a.upd.snapshot()
+	offered := s.state == updAvailable || (s.state == updFailed && s.rel.Tag != "")
+	working := s.state == updDownloading || s.state == updInstalling
+	if !offered && !working {
+		return layout.Dimensions{}
+	}
+	canInstall := s.rel.HasAsset() && a.installable() == nil
+	for a.updateClick.Clicked(gtx) {
+		switch {
+		case working:
+		case canInstall:
+			a.installUpdate()
+		default:
+			url := s.rel.URL
+			if url == "" {
+				url = update.ReleasesPage()
+			}
+			if err := update.OpenURL(url); err != nil {
+				a.Notify("Could not open the release page: "+err.Error(), ui.LevelError)
+			}
+		}
+	}
+	label := "Update to " + s.rel.Tag
+	switch {
+	case s.state == updDownloading && s.total > 0:
+		label = fmt.Sprintf("Downloading… %d%%", s.done*100/s.total)
+	case s.state == updDownloading:
+		label = "Downloading…"
+	case s.state == updInstalling:
+		label = "Installing…"
+	case s.state == updFailed:
+		label = "Retry update to " + s.rel.Tag
+	case !canInstall:
+		label = "Download " + s.rel.Tag
+	}
+	st := ui.ButtonStyle{
+		Label:    label,
+		Variant:  ui.BtnPrimary,
+		Compact:  true,
+		Stretch:  true,
+		Disabled: working,
+		Icon:     ui.IconUpdate,
+		IconOnly: a.railCollapsed,
+	}
+	return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if a.railCollapsed {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				st.Stretch = false
+				return a.ui.Button(gtx, &a.updateClick, st)
+			})
+		}
+		return a.ui.Button(gtx, &a.updateClick, st)
+	})
 }
 
 // updatesSection draws Settings → Updates: version, status and actions.

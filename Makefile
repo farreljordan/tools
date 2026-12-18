@@ -17,7 +17,7 @@ RM := rm -rf
 GUI_LDFLAGS :=
 endif
 
-.PHONY: run build test fmt vet clean windows macos gates shots app install uninstall package
+.PHONY: run build test fmt vet clean windows macos gates shots app install uninstall package dmg installer
 
 # ---- Installable app (icon, no console, shows up like any installed app) ----
 # gogio is Gio's packager; keep its version in step with gioui.org in go.mod.
@@ -83,12 +83,17 @@ SHOTS_DIR ?= docs/shots
 shots:
 	TOOLS_SHOTS=$(abspath $(SHOTS_DIR)) go test ./internal/shell -run TestScreenshots -count=1 -v
 
-# make app        build dist/Tools.app (macOS) or dist\Tools.exe (Windows)
-# make install    build, then install: /Applications on macOS; on Windows
-#                 %LOCALAPPDATA%\Programs\Tools plus a Start menu shortcut
+# make app        build the app: dist/Tools.app (macOS), dist\Tools.exe
+#                 (Windows), dist/Tools/ (Linux: program, icon, menu entry)
+# make install    build, then install like any other app: /Applications on
+#                 macOS; %LOCALAPPDATA%\Programs\Tools plus a Start menu
+#                 shortcut on Windows; ~/.local with a menu entry on Linux
 # make uninstall  remove what install added
 # make package    build the release asset the updater downloads
-#                 (dist/Tools-macos-<arch>.zip, dist\Tools-windows-<arch>.exe)
+#                 (dist/Tools-macos-<arch>.zip, dist\Tools-windows-<arch>.exe,
+#                 dist/Tools-linux-<arch>.tar.gz)
+# make dmg        macOS: dist/Tools-macos-<arch>.dmg, drag-to-Applications
+# make installer  Windows: dist\Tools-Setup-windows-<arch>.exe (Inno Setup)
 ifeq ($(OS),Windows_NT)
 app:
 	powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly -Version $(VERSION) -Arch $(ARCH)
@@ -99,9 +104,12 @@ install:
 package:
 	powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly -Release -Version $(VERSION) -Arch $(ARCH)
 
+installer:
+	powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -BuildOnly -Installer -Version $(VERSION) -Arch $(ARCH)
+
 uninstall:
 	powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
-else
+else ifeq ($(shell uname -s),Darwin)
 GOGIO := $(shell go env GOPATH)/bin/gogio
 INSTALL_DIR ?= /Applications
 MAC_APP := $(DIST_DIR)/$(APP_NAME).app
@@ -111,7 +119,6 @@ $(GOGIO):
 	go install gioui.org/cmd/gogio@$(GIO_VERSION)
 
 app: $(GOGIO)
-	@test "$$(uname -s)" = Darwin || { echo "make app packages macOS only here; on Windows run scripts/install-windows.ps1"; exit 1; }
 	rm -rf "$(MAC_APP)"
 	$(GOGIO) -target macos -arch $(ARCH) -appid $(APP_ID) -version $(APP_VERSION) -ldflags "$(VERSION_LDFLAGS)" -o "$(MAC_APP)" .
 	@# gogio marks the bundle BNDL with no name; make it a proper application.
@@ -135,4 +142,36 @@ uninstall:
 # ditto keeps the bundle's symlinks, permissions and signature intact.
 package: app
 	ditto -c -k --keepParent "$(MAC_APP)" "$(DIST_DIR)/$(APP_NAME)-macos-$(ARCH).zip"
+
+# Disk image people download: opens a window with Tools and an Applications
+# shortcut to drag it onto, like other Mac apps.
+DMG_STAGE := $(DIST_DIR)/dmg
+dmg: app
+	rm -rf "$(DMG_STAGE)" "$(DIST_DIR)/$(APP_NAME)-macos-$(ARCH).dmg"
+	mkdir -p "$(DMG_STAGE)"
+	ditto "$(MAC_APP)" "$(DMG_STAGE)/$(APP_NAME).app"
+	ln -s /Applications "$(DMG_STAGE)/Applications"
+	hdiutil create -quiet -volname "$(APP_NAME)" -srcfolder "$(DMG_STAGE)" -ov -format UDZO "$(DIST_DIR)/$(APP_NAME)-macos-$(ARCH).dmg"
+	rm -rf "$(DMG_STAGE)"
+
+else
+# Linux: a plain cgo build plus a menu entry and icon. Needs Gio's system
+# libraries (see README, Install > Linux > From source).
+LINUX_STAGE := $(DIST_DIR)/$(APP_NAME)
+app:
+	rm -rf "$(LINUX_STAGE)"
+	mkdir -p "$(LINUX_STAGE)"
+	go build -trimpath -ldflags="$(VERSION_LDFLAGS)" -o "$(LINUX_STAGE)/tools" .
+	cp appicon.png "$(LINUX_STAGE)/tools.png"
+	cp packaging/linux/tools.desktop packaging/linux/install.sh "$(LINUX_STAGE)/"
+	chmod 755 "$(LINUX_STAGE)/install.sh"
+
+install: app
+	"$(LINUX_STAGE)/install.sh"
+
+uninstall:
+	packaging/linux/install.sh --uninstall
+
+package: app
+	tar -C "$(DIST_DIR)" -czf "$(DIST_DIR)/$(APP_NAME)-linux-$(ARCH).tar.gz" "$(APP_NAME)"
 endif

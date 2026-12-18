@@ -6,7 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 func exePath() (string, error) {
@@ -102,4 +105,20 @@ func cleanup() {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// uninstallKey is where the Windows installer (packaging/windows/Tools.iss,
+// AppId 6B32EBC9-…) registers Tools in "Installed apps" for this user.
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B32EBC9-4EB9-45FA-9480-3A83BA3D947A}_is1`
+
+// recordVersion keeps the version shown in Settings → Apps → Installed apps
+// in step after an in-app update. Copies not installed with the setup have
+// no such entry, and nothing is created for them.
+func recordVersion(tag string) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	_ = k.SetStringValue("DisplayVersion", strings.TrimPrefix(tag, "v"))
 }

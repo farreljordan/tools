@@ -95,3 +95,5 @@ func cleanup() {
 		os.RemoveAll(d)
 	}
 }
+
+func recordVersion(string) {}

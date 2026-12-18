@@ -6,6 +6,10 @@
 //
 //	Tools-macos-arm64.zip   Tools-macos-amd64.zip
 //	Tools-windows-amd64.exe Tools-windows-arm64.exe
+//	Tools-linux-amd64.tar.gz Tools-linux-arm64.tar.gz
+//
+// The release also carries the files people install from by hand (a .dmg
+// for macOS, a setup .exe for Windows); the updater does not use those.
 //
 // Check compares the latest release with the running version. Download
 // fetches this platform's asset and verifies its sha256. Install swaps it in
@@ -128,6 +132,8 @@ func AssetName() string {
 		return "Tools-macos-" + runtime.GOARCH + ".zip"
 	case "windows":
 		return "Tools-windows-" + runtime.GOARCH + ".exe"
+	case "linux":
+		return "Tools-linux-" + runtime.GOARCH + ".tar.gz"
 	}
 	return ""
 }
@@ -274,6 +280,11 @@ func fetchFile(ctx context.Context, url, dst, wantSHA string, progress func(done
 func Install(asset string) (relaunch func() error, err error) {
 	return install(asset)
 }
+
+// Installed records tag as the installed version where the system keeps its
+// own record (the Windows "Installed apps" list). Call it after Install
+// succeeds; it is a no-op elsewhere.
+func Installed(tag string) { recordVersion(tag) }
 
 // CanInstall reports whether Install can work for this copy of the app (for
 // example, a macOS build that is not inside a .app bundle cannot).

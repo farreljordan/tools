@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tools
+GenericName=Developer utilities
+Comment=JSON, Base64 and Diff in one fast window
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Development;Utility;
+Keywords=json;base64;diff;
+StartupNotify=true
