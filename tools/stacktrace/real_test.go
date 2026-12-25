@@ -68,7 +68,8 @@ func TestRealLogs(t *testing.T) {
 	if err := json.Unmarshal(b, &all); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{"testdata/spring-boot.log"}
+	// .txt, because .gitignore drops *.log.
+	files := []string{"testdata/spring-boot.log.txt"}
 	if dir := os.Getenv("STACK_LOGS"); dir != "" {
 		for _, f := range strings.Fields("boot xex rex oneline json") {
 			files = append(files, filepath.Join(dir, f+".log"))
@@ -79,7 +80,7 @@ func TestRealLogs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f = strings.TrimSuffix(filepath.Base(f), ".log")
+		f = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(f), ".txt"), ".log")
 		src := string(b)
 		variants := map[string]string{"": src}
 		if f == "xex" || f == "spring-boot" {
