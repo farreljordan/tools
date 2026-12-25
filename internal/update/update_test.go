@@ -73,8 +73,53 @@ func TestCheckNoReleases(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 	t.Setenv("TOOLS_UPDATE_URL", srv.URL)
+	t.Setenv("TOOLS_UPDATE_PAGE_URL", srv.URL)
 	if _, _, err := Check(context.Background(), "v1.0.0"); err == nil {
 		t.Fatal("want an error when no release exists")
+	}
+}
+
+// A gateway error or rate limit from the anonymous API falls back to the
+// release page redirect and reconstructs the downloadable asset URLs.
+func TestCheckFallsBackToReleasePage(t *testing.T) {
+	if AssetName() == "" {
+		t.Skip("no release asset for this OS")
+	}
+	for _, status := range []int{http.StatusGatewayTimeout, http.StatusForbidden, http.StatusServiceUnavailable} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "nope", status)
+			}))
+			defer api.Close()
+			page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/latest" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Location", "https://github.com/"+Repo+"/releases/tag/v1.2.0")
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer page.Close()
+			t.Setenv("TOOLS_UPDATE_URL", api.URL+"/latest")
+			t.Setenv("TOOLS_UPDATE_PAGE_URL", page.URL+"/latest")
+			rel, newer, err := Check(context.Background(), "v1.0.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !newer || rel.Tag != "v1.2.0" || !rel.HasAsset() {
+				t.Fatalf("release = %+v, newer = %v", rel, newer)
+			}
+			a, ok := rel.asset(AssetName())
+			if !ok || a.URL != "https://github.com/"+Repo+"/releases/download/v1.2.0/"+AssetName() {
+				t.Fatalf("asset = %+v, ok = %v", a, ok)
+			}
+			if _, ok := rel.asset(checksumsName); !ok {
+				t.Fatal("fallback release has no checksums.txt")
+			}
+			if rel2, newer2, err := Check(context.Background(), "v1.2.0"); err != nil || newer2 || rel2.Tag != "v1.2.0" {
+				t.Fatalf("same version: %+v %v %v", rel2, newer2, err)
+			}
+		})
 	}
 }
 

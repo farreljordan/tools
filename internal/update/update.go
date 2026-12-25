@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,14 @@ type Asset struct {
 
 var client = &http.Client{Timeout: 10 * time.Minute}
 
+// pageClient reads the release page redirect without following it.
+var pageClient = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 // latestURL is the GitHub API endpoint for the newest non-prerelease.
 // TOOLS_UPDATE_URL overrides it, for testing against a local server.
 func latestURL() string {
@@ -84,6 +93,17 @@ func latestURL() string {
 		return u
 	}
 	return "https://api.github.com/repos/" + Repo + "/releases/latest"
+}
+
+// latestPageURL is the release page that redirects to the newest release.
+// It is the fallback when the API is rate-limited or answers a gateway error
+// (503/504), which shared networks can get from anonymous API requests.
+// TOOLS_UPDATE_PAGE_URL overrides it, for testing.
+func latestPageURL() string {
+	if u := os.Getenv("TOOLS_UPDATE_PAGE_URL"); u != "" {
+		return u
+	}
+	return ReleasesPage()
 }
 
 // ReleasesPage is where to send people when the app cannot install itself.
@@ -96,6 +116,26 @@ func Check(ctx context.Context, current string) (Release, bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	rel, fallback, err := checkAPI(ctx)
+	if err != nil {
+		if !fallback {
+			return Release{}, false, err
+		}
+		webRel, werr := checkPage(ctx)
+		if werr != nil {
+			return Release{}, false, fmt.Errorf("%w (release page: %v)", err, werr)
+		}
+		rel = webRel
+	}
+	if !semver.IsValid(rel.Tag) || rel.Draft || rel.Pre {
+		return rel, false, nil
+	}
+	return rel, semver.Compare(rel.Tag, current) > 0, nil
+}
+
+// checkAPI asks GitHub's releases/latest API. fallback reports whether a
+// failure is worth retrying through the release page.
+func checkAPI(ctx context.Context) (rel Release, fallback bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL(), nil)
 	if err != nil {
 		return Release{}, false, err
@@ -104,25 +144,95 @@ func Check(ctx context.Context, current string) (Release, bool, error) {
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
-		return Release{}, false, fmt.Errorf("could not reach GitHub: %w", err)
+		return Release{}, true, fmt.Errorf("could not reach GitHub: %w", err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return Release{}, false, errors.New("no releases published yet")
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
-		return Release{}, false, errors.New("GitHub rate limit reached; try again later")
+		return Release{}, true, errors.New("GitHub rate limit reached; try again later")
 	case resp.StatusCode != http.StatusOK:
-		return Release{}, false, fmt.Errorf("GitHub answered %s", resp.Status)
+		return Release{}, resp.StatusCode >= 500, fmt.Errorf("GitHub answered %s", resp.Status)
 	}
-	var rel Release
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
-		return Release{}, false, fmt.Errorf("unexpected reply from GitHub: %w", err)
+		return Release{}, true, fmt.Errorf("unexpected reply from GitHub: %w", err)
 	}
-	if !semver.IsValid(rel.Tag) || rel.Draft || rel.Pre {
-		return rel, false, nil
+	return rel, false, nil
+}
+
+// checkPage finds the latest tag from the release page's redirect and builds
+// the release with GitHub's predictable asset and checksums URLs.
+func checkPage(ctx context.Context) (Release, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestPageURL(), nil)
+	if err != nil {
+		return Release{}, err
 	}
-	return rel, semver.Compare(rel.Tag, current) > 0, nil
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := pageClient.Do(req)
+	if err != nil {
+		return Release{}, fmt.Errorf("could not reach GitHub: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return Release{}, errors.New("no releases published yet")
+	}
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return Release{}, fmt.Errorf("GitHub answered %s", resp.Status)
+	}
+	tag := tagFromReleaseLocation(resp.Header.Get("Location"))
+	if tag == "" && resp.Request != nil && resp.Request.URL != nil {
+		tag = tagFromReleaseLocation(resp.Request.URL.String())
+	}
+	if !semver.IsValid(tag) {
+		return Release{}, errors.New("could not find the latest release tag")
+	}
+	return releaseForTag(tag), nil
+}
+
+func tagFromReleaseLocation(loc string) string {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return ""
+	}
+	const marker = "/releases/tag/"
+	i := strings.Index(u.Path, marker)
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSuffix(u.Path[i+len(marker):], "/")
+}
+
+func releaseForTag(tag string) Release {
+	download := "https://github.com/" + Repo + "/releases/download/" + url.PathEscape(tag) + "/"
+	names := []string{
+		"Tools-macos-arm64.zip", "Tools-macos-amd64.zip",
+		"Tools-windows-amd64.exe", "Tools-windows-arm64.exe",
+		"Tools-linux-amd64.tar.gz", "Tools-linux-arm64.tar.gz",
+		checksumsName,
+	}
+	assets := make([]Asset, 0, len(names))
+	for _, name := range names {
+		assets = append(assets, Asset{Name: name, URL: download + name})
+	}
+	if name := AssetName(); name != "" {
+		found := false
+		for _, a := range assets {
+			if a.Name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			assets = append(assets, Asset{Name: name, URL: download + name})
+		}
+	}
+	return Release{
+		Tag:    tag,
+		URL:    "https://github.com/" + Repo + "/releases/tag/" + url.PathEscape(tag),
+		Pre:    semver.Prerelease(tag) != "",
+		Assets: assets,
+	}
 }
 
 // AssetName is the release file for this OS and architecture.
