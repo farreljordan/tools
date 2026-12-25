@@ -16,7 +16,7 @@ import (
 	"github.com/farreljordan/tools/internal/ui"
 )
 
-// Sidebar edit mode: the ⋯ button (or Settings → Customize…) turns the tool
+// Sidebar edit mode: the pencil next to Tools (or Settings → Customize…) turns the tool
 // list into an editable one, in place. Every tool is listed, hidden ones
 // dimmed; drag a row to reorder, click its eye to show or hide it, then
 // Done. Keys: ↑↓ select, Shift+↑↓ move, Space show/hide, Enter or Esc done.
@@ -151,10 +151,10 @@ func (a *App) editHeader(gtx layout.Context) layout.Dimensions {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return a.ui.Label(gtx, "TOOLS", a.th.Type.Micro, a.th.Palette.Faint, false)
+						return a.ui.Label(gtx, "Tools", a.th.Type.Small, a.th.Palette.Faint, false)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return a.ui.Button(gtx, &a.edit.done, ui.ButtonStyle{Label: "Done", Compact: true, Variant: ui.BtnPrimary})
+						return a.ui.Button(gtx, &a.edit.done, ui.ButtonStyle{Label: "Done", Icon: ui.IconCheck, Compact: true, Variant: ui.BtnPrimary})
 					}),
 				)
 			}),
@@ -262,7 +262,7 @@ func (a *App) editList(gtx layout.Context) layout.Dimensions {
 		switch {
 		case dragged:
 			ui.RRect(gtx, a.th.Palette.PanelRaised, rect, gtx.Dp(7))
-			ui.Border(gtx, a.th.Palette.Accent, rect, gtx.Dp(7), 1)
+			ui.Border(gtx, a.th.Palette.AccentText, rect, gtx.Dp(7), 1)
 		case i == a.customizeSel:
 			ui.RRect(gtx, a.th.Palette.Selection, rect, gtx.Dp(7))
 		}
@@ -282,9 +282,12 @@ func (a *App) editList(gtx layout.Context) layout.Dimensions {
 					sz := gtx.Dp(unit.Dp(26))
 					return ui.CenterBox(gtx, image.Pt(sz, sz), func(gtx layout.Context) layout.Dimensions {
 						box := image.Rect(0, 0, sz, sz)
-						ui.RRect(gtx, a.th.Palette.PanelRaised, box, gtx.Dp(6))
+						ink := a.th.Palette.Muted
+						if hidden {
+							ink = fg
+						}
 						return ui.CenterBox(gtx, box.Size(), func(gtx layout.Context) layout.Dimensions {
-							return a.ui.Label(gtx, t.Icon().Glyph, unit.Sp(12), fg, true)
+							return a.ui.Strong(gtx, t.Icon().Glyph, unit.Sp(13), ink, true)
 						})
 					})
 				}),

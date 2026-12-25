@@ -37,6 +37,8 @@ type Palette struct {
 	Accent      color.NRGBA
 	AccentSoft  color.NRGBA
 	AccentFg    color.NRGBA
+	// AccentText is the accent for text and icons on Bg, Panel or AccentSoft.
+	AccentText  color.NRGBA
 	Focus       color.NRGBA
 	Selection   color.NRGBA
 	Success     color.NRGBA
@@ -61,15 +63,16 @@ var dark = Palette{
 	Bg:          color.NRGBA{R: 0x12, G: 0x14, B: 0x19, A: 0xff},
 	Rail:        color.NRGBA{R: 0x0d, G: 0x0f, B: 0x13, A: 0xff},
 	Panel:       color.NRGBA{R: 0x17, G: 0x1a, B: 0x21, A: 0xff},
-	PanelRaised: color.NRGBA{R: 0x1f, G: 0x23, B: 0x2c, A: 0xff},
+	PanelRaised: color.NRGBA{R: 0x23, G: 0x29, B: 0x36, A: 0xff},
 	Border:      color.NRGBA{R: 0x2e, G: 0x34, B: 0x40, A: 0xff},
 	BorderSoft:  color.NRGBA{R: 0x22, G: 0x27, B: 0x30, A: 0xff},
 	Fg:          color.NRGBA{R: 0xec, G: 0xef, B: 0xf4, A: 0xff},
 	Muted:       color.NRGBA{R: 0xa3, G: 0xab, B: 0xb8, A: 0xff},
-	Faint:       color.NRGBA{R: 0x6c, G: 0x76, B: 0x85, A: 0xff},
+	Faint:       color.NRGBA{R: 0x80, G: 0x8a, B: 0x9a, A: 0xff},
 	Accent:      color.NRGBA{R: 0x5b, G: 0x8d, B: 0xff, A: 0xff},
 	AccentSoft:  color.NRGBA{R: 0x1d, G: 0x2a, B: 0x47, A: 0xff},
 	AccentFg:    color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
+	AccentText:  color.NRGBA{R: 0x7a, G: 0xa5, B: 0xff, A: 0xff},
 	Focus:       color.NRGBA{R: 0x8a, G: 0xb4, B: 0xff, A: 0xff},
 	Selection:   color.NRGBA{R: 0x1f, G: 0x2d, B: 0x4a, A: 0xff},
 	Success:     color.NRGBA{R: 0x6f, G: 0xcf, B: 0x8a, A: 0xff},
@@ -93,15 +96,16 @@ var light = Palette{
 	Bg:          color.NRGBA{R: 0xfa, G: 0xfb, B: 0xfc, A: 0xff},
 	Rail:        color.NRGBA{R: 0xf0, G: 0xf2, B: 0xf5, A: 0xff},
 	Panel:       color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
-	PanelRaised: color.NRGBA{R: 0xf3, G: 0xf5, B: 0xf8, A: 0xff},
+	PanelRaised: color.NRGBA{R: 0xe9, G: 0xee, B: 0xf6, A: 0xff},
 	Border:      color.NRGBA{R: 0xd5, G: 0xdb, B: 0xe3, A: 0xff},
 	BorderSoft:  color.NRGBA{R: 0xe6, G: 0xe9, B: 0xee, A: 0xff},
 	Fg:          color.NRGBA{R: 0x17, G: 0x1a, B: 0x20, A: 0xff},
 	Muted:       color.NRGBA{R: 0x4f, G: 0x58, B: 0x66, A: 0xff},
-	Faint:       color.NRGBA{R: 0x7d, G: 0x86, B: 0x94, A: 0xff},
+	Faint:       color.NRGBA{R: 0x66, G: 0x70, B: 0x80, A: 0xff},
 	Accent:      color.NRGBA{R: 0x2b, G: 0x66, B: 0xe8, A: 0xff},
 	AccentSoft:  color.NRGBA{R: 0xe6, G: 0xee, B: 0xfd, A: 0xff},
 	AccentFg:    color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff},
+	AccentText:  color.NRGBA{R: 0x24, G: 0x59, B: 0xd0, A: 0xff},
 	Focus:       color.NRGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff},
 	Selection:   color.NRGBA{R: 0xe3, G: 0xec, B: 0xfd, A: 0xff},
 	Success:     color.NRGBA{R: 0x1a, G: 0x7f, B: 0x37, A: 0xff},
@@ -195,7 +199,7 @@ func newTheme(m Mode) *Theme {
 		RowHeight:    28,
 		ControlSize:  28,
 		Radius:       8,
-		RadiusSmall:  6,
+		RadiusSmall:  5,
 		SearchWidth:  680,
 		SearchHeight: 460,
 	}

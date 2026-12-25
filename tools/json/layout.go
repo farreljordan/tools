@@ -363,8 +363,8 @@ func (t *Tool) tabsBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 					pointer.CursorPointer.Add(gtx.Ops)
 				}
 				if isActive || hov {
-					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, "×", unit.Sp(14), col, false)
+					ui.CenterBox(gtx, gtx.Constraints.Min, func(gtx layout.Context) layout.Dimensions {
+						return ui.IconBox(gtx, ui.IconClose, col, 13)
 					})
 				}
 				semantic.ClassOp(semantic.Button).Add(gtx.Ops)
@@ -425,9 +425,7 @@ func (t *Tool) selectTab(i int) {
 
 func (t *Tool) togglePanel() {
 	t.rightOpen = !t.rightOpen
-	if t.rightOpen {
-		t.notify("Panel shown", ui.LevelInfo)
-	} else {
+	if !t.rightOpen {
 		t.notify("Panel hidden · "+ui.Key("\\")+" to show", ui.LevelInfo)
 	}
 	t.invalidate()
@@ -450,11 +448,7 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 		t.setDiffView(gtx)
 	}
 	for t.editClick.Clicked(gtx) {
-		if t.rawView {
-			t.toggleEditing(gtx)
-		} else {
-			t.editInRaw(gtx)
-		}
+		t.toggleEditMode(gtx)
 	}
 	for t.btn("tb.unescape").Clicked(gtx) {
 		t.unescapeInPlace(gtx)
@@ -487,7 +481,7 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 		t.saveAction(gtx)
 	}
 	for t.copyClick.Clicked(gtx) {
-		t.copyCurrent(gtx)
+		t.runCopy(gtx, u, &t.copyClick, t.copyCurrent)
 	}
 	for t.menuClick.Clicked(gtx) {
 		t.openMenu(gtx)
@@ -520,49 +514,49 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, d *Document, rect image
 		activeView = 2
 	}
 	left := []ui.ToolbarItem{
-		{Prio: 0, Width: u.SegmentedWidth(gtx, 0, viewSegs...), Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioAlways, Width: u.SegmentedWidth(gtx, 0, viewSegs...), Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Segmented(gtx, segH, 0, activeView, viewSegs...)
 		}},
-		{Prio: 3, Width: u.ButtonWidth(gtx, editSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioEdit, Width: u.ButtonWidth(gtx, editSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &t.editClick, editSt)
 		}},
-		{Prio: 4, Width: gtx.Dp(9), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioFold, Width: gtx.Dp(9), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.VDivider(gtx, segH)
 		}},
-		{Prio: 1, Width: u.GroupWidth(gtx, compact, escSegs...), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioEscape, Width: u.GroupWidth(gtx, compact, escSegs...), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Group(gtx, compact, escSegs...)
 		}},
-		{Prio: 2, Width: u.GroupWidth(gtx, compact, fmtSegs...), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioFormat, Width: u.GroupWidth(gtx, compact, fmtSegs...), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Group(gtx, compact, fmtSegs...)
 		}},
-		{Prio: 4, Width: u.ButtonWidth(gtx, expandSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioFold, Width: u.ButtonWidth(gtx, expandSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, t.btn("tb.expandAll"), expandSt)
 		}},
-		{Prio: 4, Width: u.ButtonWidth(gtx, collapseSt), GapL: gtx.Dp(2), Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioFold, Width: u.ButtonWidth(gtx, collapseSt), GapL: gtx.Dp(2), Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, t.btn("tb.collapseAll"), collapseSt)
 		}},
-		{Prio: 5, Width: u.ButtonWidth(gtx, undoSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioUndo, Width: u.ButtonWidth(gtx, undoSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, t.btn("tb.undo"), undoSt)
 		}},
-		{Prio: 5, Width: u.ButtonWidth(gtx, redoSt), GapL: gtx.Dp(2), Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioUndo, Width: u.ButtonWidth(gtx, redoSt), GapL: gtx.Dp(2), Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, t.btn("tb.redo"), redoSt)
 		}},
 	}
 	rightItems := []ui.ToolbarItem{
-		{Prio: 6, Width: u.ButtonWidth(gtx, findSt), Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioFind, Width: u.ButtonWidth(gtx, findSt), Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &t.findClick, findSt)
 		}},
-		{Prio: 3, Width: u.ButtonWidth(gtx, saveSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioSave, Width: u.ButtonWidth(gtx, saveSt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &t.saveClick, saveSt)
 		}},
-		{Prio: 0, Width: u.ButtonWidth(gtx, copySt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioAlways, Width: u.ButtonWidth(gtx, copySt), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &t.copyClick, copySt)
 		}},
-		{Prio: 0, Width: gtx.Dp(28), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
+		{Prio: prioAlways, Width: gtx.Dp(28), GapL: gap, Draw: func(gtx layout.Context) layout.Dimensions {
 			return u.MoreButton(gtx, &t.menuClick, "More actions", 28, t.menuOpen && t.ctxItems == nil)
 		}},
 	}
-	u.Toolbar(gtx, rect, left, rightItems)
+	t.barShown = u.Toolbar(gtx, rect, left, rightItems)
 }
 
 // copyCurrent is the primary Copy button: in Raw it copies exactly what is on
@@ -720,10 +714,10 @@ func (t *Tool) invalidPane(gtx layout.Context, env tool.Env, d *Document) {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Gap: gtx.Dp(8)}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return env.UI.Button(gtx, t.btn("invalid.fix"), ui.ButtonStyle{Label: "Fix in Raw", Variant: ui.BtnPrimary})
+								return env.UI.Button(gtx, t.btn("invalid.fix"), ui.ButtonStyle{Label: "Fix in Raw", Icon: ui.IconEdit, Variant: ui.BtnPrimary})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return env.UI.Button(gtx, t.btn("invalid.raw"), ui.ButtonStyle{Label: "View Raw"})
+								return env.UI.Button(gtx, t.btn("invalid.raw"), ui.ButtonStyle{Label: "View Raw", Icon: ui.IconCode})
 							}),
 						)
 					}),

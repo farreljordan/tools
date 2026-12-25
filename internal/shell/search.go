@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -44,13 +45,17 @@ type searchState struct {
 	mu sync.Mutex
 	// more wakes searchers paused at limit (a page was requested, or the
 	// search was replaced or closed).
-	more     *sync.Cond
-	limit    int
-	paused   bool
-	query    string
-	results  []result
-	done     bool
-	sel      int
+	more    *sync.Cond
+	limit   int
+	paused  bool
+	query   string
+	results []result
+	done    bool
+	sel     int
+	// cmds are the commands matching the query, listed above the results.
+	// sel counts through both. Only the UI goroutine writes it.
+	cmds     []command
+	cmdRows  []widget.Clickable
 	seq      int
 	cancel   context.CancelFunc
 	started  time.Time
@@ -117,8 +122,8 @@ func (s *searchState) wantMore(a *App) {
 	if s.done || !s.paused {
 		return
 	}
-	last := s.list.Position.First + s.list.Position.Count
-	if last < len(s.results)-20 && s.sel < len(s.results)-20 {
+	last := s.list.Position.First + s.list.Position.Count - len(s.cmds)
+	if last < len(s.results)-20 && s.sel-len(s.cmds) < len(s.results)-20 {
 		return
 	}
 	s.limit = len(s.results) + searchPage
@@ -138,6 +143,7 @@ func (s *searchState) start(a *App, q string) {
 	s.limit = searchPage
 	s.paused = false
 	s.sel = 0
+	s.cmds = a.commands(q)
 	s.started = time.Now()
 	s.firstHit = 0
 	s.mu.Unlock()
@@ -237,7 +243,7 @@ func (s *searchState) snapshot() (results []result, done, paused bool, sel int, 
 
 func (s *searchState) move(delta int, a *App) {
 	s.mu.Lock()
-	n := len(s.results)
+	n := len(s.cmds) + len(s.results)
 	if n == 0 {
 		s.mu.Unlock()
 		return
@@ -251,7 +257,7 @@ func (s *searchState) move(delta int, a *App) {
 
 func (s *searchState) selectTo(i int, a *App) {
 	s.mu.Lock()
-	n := len(s.results)
+	n := len(s.cmds) + len(s.results)
 	if n == 0 {
 		s.mu.Unlock()
 		return
@@ -270,11 +276,22 @@ func (s *searchState) selectTo(i int, a *App) {
 
 func (s *searchState) activate(a *App) {
 	s.mu.Lock()
-	if s.sel < 0 || s.sel >= len(s.results) {
+	if s.sel < 0 || s.sel >= len(s.cmds)+len(s.results) {
 		s.mu.Unlock()
 		return
 	}
-	r := s.results[s.sel].Hit
+	if s.sel < len(s.cmds) {
+		c := s.cmds[s.sel]
+		s.mu.Unlock()
+		if c.Disabled {
+			return
+		}
+		a.closeSearch(layout.Context{})
+		a.pendingRun = c.Run
+		a.Invalidate()
+		return
+	}
+	r := s.results[s.sel-len(s.cmds)].Hit
 	s.mu.Unlock()
 	a.closeSearch(layout.Context{})
 	if r.Action != nil {
@@ -342,6 +359,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		a.closeSearch(gtx)
 		return
 	}
+	defer a.ui.FadeIn(gtx, s)()
 	ui.Fill(gtx, a.th.Palette.Scrim, image.Rectangle{Max: gtx.Constraints.Max})
 
 	off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
@@ -364,11 +382,11 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		ui.CenterRow(gtx, field, unit.Dp(16), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.SearchIcon(gtx, a.th.Palette.Accent, 19)
+					return a.ui.SearchIcon(gtx, a.th.Palette.Muted, 19)
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					ed := material.Editor(a.ui.Material, &s.editor, "Search all open tools…")
+					ed := material.Editor(a.ui.Material, &s.editor, "Run a command, or search documents and the Library…")
 					ed.Color = a.th.Palette.Fg
 					ed.HintColor = a.th.Palette.Faint
 					ed.SelectionColor = a.th.Palette.Selection
@@ -382,10 +400,6 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 			)
 		})
 	}()
-	// Focus indicator on the field, even though the editor owns the caret.
-	if gtx.Focused(&s.editor) {
-		ui.Border(gtx, a.th.Palette.Accent, field, 0, 2)
-	}
 	ui.Fill(gtx, a.th.Palette.BorderSoft, image.Rect(1, fieldH, w-1, fieldH+1))
 
 	results, done, paused, sel, query := s.snapshot()
@@ -400,15 +414,22 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 		defer off.Pop()
 		gtx.Constraints.Min = listRect.Size()
 		gtx.Constraints.Max = listRect.Size()
-		if len(results) == 0 {
+		nc := len(s.cmds)
+		if nc+len(results) == 0 {
 			s.empty(gtx, a, done, query)
 			return
+		}
+		if len(s.cmdRows) < nc {
+			s.cmdRows = make([]widget.Clickable, nc)
 		}
 		if len(s.rows) < len(results) {
 			s.rows = append(s.rows, make([]widget.Clickable, len(results)-len(s.rows))...)
 		}
-		a.ui.List(gtx, &s.list, len(results), func(gtx layout.Context, i int) layout.Dimensions {
-			return s.row(gtx, a, i, i == sel)
+		a.ui.List(gtx, &s.list, nc+len(results), func(gtx layout.Context, i int) layout.Dimensions {
+			if i < nc {
+				return s.cmdRow(gtx, a, i, i == sel)
+			}
+			return s.row(gtx, a, results[i-nc], i-nc, i == sel)
 		})
 		s.wantMore(a)
 	}()
@@ -437,7 +458,7 @@ func (s *searchState) palette(gtx layout.Context, a *App) {
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Label(gtx, "↑↓ move   Enter open   Esc close", a.th.Type.Micro, a.th.Palette.Faint, false)
+					return a.ui.Label(gtx, "↑↓ move   Enter run or open   Esc close", a.th.Type.Micro, a.th.Palette.Faint, false)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: gtx.Constraints.Min}
@@ -462,7 +483,7 @@ func (s *searchState) empty(gtx layout.Context, a *App, done bool, query string)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				msg := "Type to search every tool at once"
+				msg := "Type to find a command or search every document"
 				if query != "" {
 					if done {
 						msg = fmt.Sprintf("No results for %q", query)
@@ -490,10 +511,9 @@ func (s *searchState) empty(gtx layout.Context, a *App, done bool, query string)
 	})
 }
 
-func (s *searchState) row(gtx layout.Context, a *App, i int, selected bool) layout.Dimensions {
-	r := s.results[i]
+func (s *searchState) row(gtx layout.Context, a *App, r result, i int, selected bool) layout.Dimensions {
 	for s.rows[i].Clicked(gtx) {
-		s.selectTo(i, a)
+		s.selectTo(len(s.cmds)+i, a)
 		s.activate(a)
 	}
 	d := s.rows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -501,7 +521,6 @@ func (s *searchState) row(gtx layout.Context, a *App, i int, selected bool) layo
 		rect := image.Rectangle{Max: image.Pt(gtx.Constraints.Max.X, rowH)}
 		if selected {
 			ui.RRect(gtx, a.th.Palette.Selection, rect, gtx.Dp(6))
-			ui.Fill(gtx, a.th.Palette.Accent, image.Rect(0, 4, gtx.Dp(3), rowH-4))
 		} else if s.rows[i].Hovered() {
 			ui.RRect(gtx, a.th.Palette.PanelRaised, rect, gtx.Dp(6))
 		}
@@ -532,5 +551,29 @@ func (s *searchState) row(gtx layout.Context, a *App, i int, selected bool) layo
 	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return d
+	})
+}
+
+// cmdRow draws a command: the same icon, name and shortcut as in the menus.
+func (s *searchState) cmdRow(gtx layout.Context, a *App, i int, selected bool) layout.Dimensions {
+	c := &s.cmdRows[i]
+	cmd := s.cmds[i]
+	for c.Clicked(gtx) {
+		s.selectTo(i, a)
+		s.activate(a)
+	}
+	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		rect := image.Rect(0, 0, gtx.Constraints.Max.X, gtx.Dp(34))
+		return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			hot := selected || c.Hovered()
+			if hot && !cmd.Disabled {
+				pointer.CursorPointer.Add(gtx.Ops)
+			}
+			a.ui.ActionLine(gtx, rect, ui.GridItem{Label: cmd.Label, Shortcut: cmd.Shortcut, Icon: cmd.Icon, Disabled: cmd.Disabled}, hot)
+			semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+			semantic.LabelOp(cmd.Label).Add(gtx.Ops)
+			semantic.SelectedOp(selected).Add(gtx.Ops)
+			return layout.Dimensions{Size: rect.Size()}
+		})
 	})
 }

@@ -732,8 +732,9 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 		t.closeLibrary(gtx)
 		return
 	}
+	defer env.UI.FadeIn(gtx, &t.libList)()
 	ui.Fill(gtx, p.Scrim, image.Rectangle{Max: sz})
-	rad := gtx.Dp(12)
+	rad := gtx.Dp(10)
 	ui.RRect(gtx, p.Shadow, rect.Add(image.Pt(0, gtx.Dp(4))).Inset(-gtx.Dp(2)), rad+gtx.Dp(2))
 	ui.Box(gtx, rect, rad, p.Panel, p.Border)
 	off := op.Offset(rect.Min).Push(gtx.Ops)
@@ -746,7 +747,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 	ui.CenterRow(gtx, image.Rect(0, 0, w, headH), unit.Dp(20), unit.Dp(14), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				title, sub := "Library", "Documents saved inside the app · no file paths to manage"
+				title, sub := "Library", "Documents you saved in the app"
 				if saving {
 					title, sub = "Save to Library", "Name it, pick a folder, press Save"
 					if d := t.Active(); d != nil && d.diskPath != "" {
@@ -755,7 +756,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, title, th.Type.Large, p.Fg, false)
+						return env.UI.Strong(gtx, title, th.Type.Medium, p.Fg, false)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -764,7 +765,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Button(gtx, &t.libNewClick, ui.ButtonStyle{Label: "New folder", Compact: true})
+				return env.UI.Button(gtx, &t.libNewClick, ui.ButtonStyle{Label: "New folder", Icon: ui.IconNewFolder, Compact: true})
 			}),
 			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -814,9 +815,9 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 			})
 		})
 	}
-	col("NAME", padL, w-padR-sizeW-dateW, false)
-	col("SIZE", w-padR-sizeW-dateW, w-padR-dateW, true)
-	col("MODIFIED", w-padR-dateW, w-padR, true)
+	col("Name", padL, w-padR-sizeW-dateW, false)
+	col("Size", w-padR-sizeW-dateW, w-padR-dateW, true)
+	col("Modified", w-padR-dateW, w-padR, true)
 	yy += colH
 	ui.Fill(gtx, p.BorderSoft, image.Rect(0, yy-1, w, yy))
 
@@ -827,7 +828,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return folderGlyph(gtx, env, false)
+						return ui.IconBox(gtx, ui.IconFolder, p.Faint, 32)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -869,7 +870,7 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 		sel = t.libRows[t.libSel]
 	}
 	ui.CenterRow(gtx, foot, unit.Dp(20), unit.Dp(16), func(gtx layout.Context) layout.Dimensions {
-		hint, hintCol := "Up/Down move   Enter open   N new folder   Del delete", p.Faint
+		hint, hintCol := "↑↓ move   Enter open   N new folder   Del delete", p.Faint
 		if saving {
 			hint = "Saving into " + t.libTarget()
 		}
@@ -888,13 +889,13 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 		if t.libFolderErr != "" {
 			hint, hintCol = t.libFolderErr, p.Error
 		}
-		primary := "Open"
+		primary, primaryIcon := "Open", ui.IconOpenFile
 		if saving {
-			primary = "Save"
+			primary, primaryIcon = "Save", ui.IconSave
 		} else if hasSel && sel.group {
-			primary = "Expand"
+			primary, primaryIcon = "Expand", ui.IconExpandAll
 			if t.libOpen[sel.name] {
-				primary = "Collapse"
+				primary, primaryIcon = "Collapse", ui.IconCollapseAll
 			}
 		}
 		delLabel := "Delete"
@@ -916,13 +917,13 @@ func (t *Tool) libraryOverlay(gtx layout.Context, env tool.Env) {
 				if saving {
 					return layout.Dimensions{}
 				}
-				return env.UI.Button(gtx, &t.libDeleteClick, ui.ButtonStyle{Label: delLabel, Variant: ui.BtnDanger, Disabled: !canDelete})
+				return env.UI.Button(gtx, &t.libDeleteClick, ui.ButtonStyle{Label: delLabel, Icon: ui.IconDelete, Variant: ui.BtnDanger, Disabled: !canDelete})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Button(gtx, t.btn("lib.cancel"), ui.ButtonStyle{Label: "Cancel", Variant: ui.BtnGhost})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Button(gtx, t.btn("lib.primary"), ui.ButtonStyle{Label: primary, Variant: ui.BtnPrimary, Disabled: !hasSel && !saving})
+				return env.UI.Button(gtx, t.btn("lib.primary"), ui.ButtonStyle{Label: primary, Icon: primaryIcon, Variant: ui.BtnPrimary, Disabled: !hasSel && !saving})
 			}),
 		)
 	})
@@ -988,9 +989,9 @@ func (t *Tool) libRow(gtx layout.Context, env tool.Env, i, sizeW, dateW int) lay
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if r.group {
-							return folderGlyph(gtx, env, t.libOpen[r.name])
+							return ui.IconBox(gtx, folderIcon(t.libOpen[r.name]), p.AccentText, 18)
 						}
-						return fileGlyph(gtx, env)
+						return ui.IconBox(gtx, ui.IconFile, p.Faint, 18)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

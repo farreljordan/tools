@@ -345,7 +345,7 @@ func (t *Tool) findBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 				ui.RRect(gtx, th.Palette.Bg, inRect, gtx.Dp(5))
 				bc := th.Palette.Border
 				if gtx.Focused(&t.findEditor) {
-					bc = th.Palette.Accent
+					bc = th.Palette.AccentText
 				}
 				ui.Border(gtx, bc, inRect, gtx.Dp(5), 1)
 				return ui.CenterRow(gtx, inRect, unit.Dp(8), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {

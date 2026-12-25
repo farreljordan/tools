@@ -51,7 +51,7 @@ func (t *Tool) ID() string   { return "diff" }
 func (t *Tool) Name() string { return "Diff" }
 func (t *Tool) Hint() string { return "Compare two texts line by line" }
 func (t *Tool) Icon() tool.Icon {
-	return tool.Icon{Glyph: "≠"}
+	return tool.Icon{Glyph: "±"}
 }
 
 func (t *Tool) Search() tool.Searcher { return nil }
@@ -96,6 +96,15 @@ func (t *Tool) layout(gtx layout.Context, env tool.Env) layout.Dimensions {
 	}
 	if env.Active && !gtx.Focused(&t.a.Editor) && !gtx.Focused(&t.b.Editor) {
 		gtx.Execute(key.FocusCmd{Tag: &t.a.Editor})
+	}
+	for env.Active {
+		ev, ok := gtx.Event(key.Filter{Name: "X", Required: key.ModShortcut | key.ModShift})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			t.swap()
+		}
 	}
 	th := env.Theme
 	W, H := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
@@ -173,7 +182,17 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env, rect image.Rectangle) 
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 1)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, fmt.Sprintf("+%d −%d", added, removed), th.Type.Micro, th.Palette.Faint, false)
+				if added+removed == 0 {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Gap: gtx.Dp(8)}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, fmt.Sprintf("+%d", added), th.Type.Small, th.Palette.Success, true)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return env.UI.Label(gtx, fmt.Sprintf("−%d", removed), th.Type.Small, th.Palette.Error, true)
+					}),
+				)
 			}),
 		)
 	})
@@ -182,9 +201,13 @@ func (t *Tool) diffPane(gtx layout.Context, env tool.Env, rect image.Rectangle) 
 		return
 	}
 	if added+removed == 0 {
+		msg := "The two texts are identical."
+		if t.empty() {
+			msg = "Type or paste into A and B. The differences show up here as you type."
+		}
 		rectLayout(gtx, body, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, "The two texts are identical.", th.Type.Body, th.Palette.Muted, false)
+				return env.UI.Label(gtx, msg, th.Type.Body, th.Palette.Muted, false)
 			})
 		})
 		return
@@ -203,6 +226,7 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 		t.clear()
 	}
 	for t.btn("copy").Clicked(gtx) {
+		u.Confirm(gtx, t.btn("copy"))
 		t.copyDiff(gtx)
 	}
 	for t.btn("nums").Clicked(gtx) {
@@ -213,13 +237,27 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	left := []ui.ToolbarItem{
 		u.ButtonItem(gtx, 0, 0, t.btn("swap"), ui.ButtonStyle{Label: "Swap", Shortcut: ui.Key("Shift+X"), Compact: compact, Icon: ui.IconSwap}),
 		u.ButtonItem(gtx, 0, gap, t.btn("clear"), ui.ButtonStyle{Label: "Clear", Compact: compact, Variant: ui.BtnGhost, Icon: ui.IconClear}),
-		u.ButtonItem(gtx, 0, gap, t.btn("nums"), ui.ButtonStyle{Label: "Line numbers", Compact: compact, Variant: ui.BtnGhost, Active: t.lineNums}),
+		u.ButtonItem(gtx, 0, gap, t.btn("nums"), ui.ButtonStyle{Label: "Line numbers", Compact: compact, Variant: ui.BtnGhost, Active: t.lineNums, Icon: ui.IconNumbers}),
 	}
 	right := []ui.ToolbarItem{
-		u.ButtonItem(gtx, 0, 0, t.btn("copy"), ui.ButtonStyle{Label: "Copy diff", Compact: compact, Variant: ui.BtnPrimary, Icon: ui.IconCopy}),
+		u.ButtonItem(gtx, 0, 0, t.btn("copy"), ui.ButtonStyle{Label: "Copy diff", Compact: compact, Variant: ui.BtnPrimary, Icon: ui.IconCopy, Disabled: t.empty()}),
 	}
 	u.Toolbar(gtx, rect, left, right)
 }
+
+// Commands lists what the search palette can run while this tool is open.
+func (t *Tool) Commands() []tool.Command {
+	empty := t.empty()
+	return []tool.Command{
+		{Label: "Copy diff", Icon: ui.IconCopy, Disabled: empty, Run: t.copyDiff},
+		{Label: "Swap A and B", Shortcut: ui.Key("Shift+X"), Icon: ui.IconSwap, Disabled: empty, Run: func(layout.Context) { t.swap() }},
+		{Label: "Clear both texts", Icon: ui.IconClear, Disabled: empty, Run: func(layout.Context) { t.clear() }},
+		{Label: "Line numbers", Icon: ui.IconNumbers, Run: func(layout.Context) { t.lineNums = !t.lineNums }},
+	}
+}
+
+// empty reports whether there is nothing to compare yet.
+func (t *Tool) empty() bool { return t.a.Editor.Len() == 0 && t.b.Editor.Len() == 0 }
 
 func (t *Tool) swap() {
 	a := t.a.Editor.Text()
@@ -258,25 +296,30 @@ func (t *Tool) copyDiff(gtx layout.Context) {
 
 func (t *Tool) statusBar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 	th := env.Theme
-	added, removed := 0, 0
+	same := true
 	for _, l := range t.lines {
-		switch l.Kind {
-		case textdiff.Insert:
-			added++
-		case textdiff.Delete:
-			removed++
-		}
+		same = same && l.Kind == textdiff.Context
+	}
+	label, level := "Different", ui.LevelInfo
+	switch {
+	case t.empty():
+		label = "Nothing to compare yet"
+	case same:
+		label, level = "Identical", ui.LevelSuccess
 	}
 	env.UI.StatusBar(gtx, rect, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Chip(gtx, "ready", ui.LevelInfo)
+				return env.UI.Chip(gtx, label, level)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 1)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, fmt.Sprintf("%d lines · +%d −%d", len(t.lines), added, removed), th.Type.Micro, th.Palette.Faint, false)
+				if t.empty() {
+					return layout.Dimensions{}
+				}
+				return env.UI.Label(gtx, fmt.Sprintf("%d lines", len(t.lines)), th.Type.Micro, th.Palette.Faint, false)
 			}),
 		)
 	})

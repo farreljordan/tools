@@ -93,9 +93,12 @@ const (
 // same controls, so settings look the same in every tool.
 type Setting struct {
 	Label string
-	// Hint is one short line under the label.
+	// Hint is one short line under the label. Leave it empty when the label
+	// says it all.
 	Hint string
-	Kind SettingKind
+	// Shortcut is the key that does the same without opening Settings.
+	Shortcut string
+	Kind     SettingKind
 	// On is the current value of a toggle.
 	On bool
 	// Options and Choice describe a choice.
@@ -110,6 +113,24 @@ type Setting struct {
 // called every frame the page is open, so it reports current values.
 type Configurable interface {
 	Settings() []Setting
+}
+
+// Command is one thing a tool can do right now.
+type Command struct {
+	Label    string
+	Shortcut string
+	Icon     ui.Icon
+	Disabled bool
+	// Run executes on the UI goroutine at the start of a frame, after the
+	// palette has closed and given the keyboard back.
+	Run func(gtx layout.Context)
+}
+
+// Commander is optional. The search palette lists the open tool's commands
+// above the search results, so anything the tool can do is a few letters
+// away. Commands is called on the UI goroutine while the palette is open.
+type Commander interface {
+	Commands() []Command
 }
 
 // Closer is optional. A tool that owns OS resources (memory-mapped files,

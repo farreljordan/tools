@@ -33,8 +33,10 @@ type ToolbarItem struct {
 }
 
 // Toolbar draws the bar background and lays out left and right items,
-// dropping the highest-priority-number items until everything fits.
-func (r *Renderer) Toolbar(gtx layout.Context, rect image.Rectangle, left, right []ToolbarItem) {
+// dropping the highest-priority-number items until everything fits. It
+// returns the highest priority number still shown, so the tool can offer the
+// dropped ones in a menu.
+func (r *Renderer) Toolbar(gtx layout.Context, rect image.Rectangle, left, right []ToolbarItem) (shown int) {
 	p := r.Theme.Palette
 	Fill(gtx, p.Bg, rect)
 	Fill(gtx, p.BorderSoft, image.Rect(rect.Min.X, rect.Max.Y-1, rect.Max.X, rect.Max.Y))
@@ -83,6 +85,7 @@ func (r *Renderer) Toolbar(gtx layout.Context, rect image.Rectangle, left, right
 		children = append(children, row(right)...)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})
+	return maxPrio
 }
 
 // ButtonItem is a ToolbarItem for a Button.
@@ -117,7 +120,10 @@ func (r *Renderer) PanelHeader(gtx layout.Context, tabs []Segment, active int, c
 	CenterRow(gtx, head, unit.Dp(12), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return r.Segmented(gtx, ControlCompactH, 0, active, tabs...)
+				w := gtx.Constraints.Max.X
+				d := r.Segmented(gtx, ControlCompactH, 0, active, tabs...)
+				d.Size.X = w // push the close button to the edge
+				return d
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if close == nil {

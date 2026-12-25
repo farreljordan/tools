@@ -108,7 +108,8 @@ func TestEditingFlow(t *testing.T) {
 		t.Errorf("search did not open the hit")
 	}
 
-	// Text size: + and - step both ways, the number resets.
+	// Text size, in Settings: + and - step both ways, the number resets.
+	d.click("Settings")
 	d.click("Larger text")
 	d.click("Larger text")
 	if got := d.a.fontScale; got < 1.09 || got > 1.11 {
@@ -122,7 +123,8 @@ func TestEditingFlow(t *testing.T) {
 	if d.a.fontScale != 1 {
 		t.Errorf("reset text size = %v, want 1", d.a.fontScale)
 	}
-	d.shot("rail")
+	d.shot("settings-text-size")
+	d.key(key.NameEscape, 0)
 
 	// A long document gets a Raw scrollbar; clicking low on the track
 	// scrolls down.

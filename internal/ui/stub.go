@@ -47,7 +47,7 @@ func (r *Renderer) EmptyState(gtx layout.Context, glyph, title, body string) lay
 					Border(gtx, th.Palette.Border, rect, gtx.Dp(10), 1)
 					defer clip.Rect(rect).Push(gtx.Ops).Pop()
 					layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return r.Label(gtx, glyph, unit.Sp(18), th.Palette.Accent, true)
+						return r.Label(gtx, glyph, unit.Sp(18), th.Palette.AccentText, true)
 					})
 					return layout.Dimensions{Size: rect.Size()}
 				}),

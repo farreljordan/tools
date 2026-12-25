@@ -324,11 +324,11 @@ func (t *Tool) keyMenu(kp *keyPicker) []menuAction {
 		t.notify("This document has no keys · type one instead", ui.LevelInfo)
 		return nil
 	}
-	items := []menuAction{{label: "KEY NAME · ANYWHERE", header: true}}
+	items := []menuAction{{label: "Key names, anywhere", header: true}}
 	pathsAt := len(items)
 	for _, st := range stats {
 		if st.Path && pathsAt == len(items) {
-			items = append(items, menuAction{label: "EXACT PLACE", header: true})
+			items = append(items, menuAction{label: "Exact places", header: true})
 			pathsAt = -1
 		}
 		st := st
@@ -655,7 +655,7 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	scope := []layout.FlexChild{
 		layout.Rigid(gap),
-		header("MATCHES"),
+		header("Matches"),
 		seg(b2i(s.first), ui.Segment{Label: "All", Click: t.btn("r.sc.all")}, ui.Segment{Label: "First only", Click: t.btn("r.sc.first")}),
 		layout.Rigid(small),
 		check("r.case", "Match case", s.matchCase),
@@ -663,7 +663,7 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 
 	mode := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			header("REPLACE OR REDACT"),
+			header("What to change"),
 			seg(int(s.mode),
 				ui.Segment{Label: "Text", Click: t.btn("r.m.text")},
 				ui.Segment{Label: "Value", Click: t.btn("r.m.value")},
@@ -677,13 +677,13 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 	case rewriteText:
 		form = func(gtx layout.Context) layout.Dimensions {
 			kids := []layout.FlexChild{
-				header("FIND"),
+				header("Find"),
 				input(&s.findEd, "Text in string values"),
 				layout.Rigid(gap),
-				header("REPLACE WITH"),
+				header("Replace with"),
 				input(&s.withEd, "Leave empty to delete it"),
 				layout.Rigid(gap),
-				header("ONLY UNDER THESE KEYS (OPTIONAL)"),
+				header("Only under these keys (optional)"),
 			}
 			kids = append(kids, picker(&s.scope, "r.scope")...)
 			kids = append(kids, layout.Rigid(small), note("No keys = the whole document. Numbers, true/false and null are never changed."))
@@ -693,11 +693,11 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 		}
 	case rewriteValue:
 		form = func(gtx layout.Context) layout.Dimensions {
-			kids := []layout.FlexChild{header("KEYS")}
+			kids := []layout.FlexChild{header("Keys")}
 			kids = append(kids, picker(&s.valKeys, "r.vkeys")...)
 			kids = append(kids,
 				layout.Rigid(gap),
-				header("NEW VALUE"),
+				header("New value"),
 				layout.Rigid(dropdown("r.vk", valueKinds[s.valKind].label)),
 			)
 			if hint := valueKinds[s.valKind].hint; hint != "" {
@@ -717,7 +717,7 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 	default:
 		form = func(gtx layout.Context) layout.Dimensions {
 			kids := []layout.FlexChild{
-				header("REDACT"),
+				header("Redact"),
 				seg(b2i(s.byKeys), ui.Segment{Label: "All values", Click: t.btn("r.all")}, ui.Segment{Label: "By keys", Click: t.btn("r.bykeys")}),
 				layout.Rigid(small),
 			}
@@ -726,7 +726,7 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 			} else {
 				kids = append(kids, note("Every value is redacted; keys, nesting and array lengths stay, so the shape is still readable."))
 			}
-			kids = append(kids, layout.Rigid(gap), header("EACH TYPE BECOMES"))
+			kids = append(kids, layout.Rigid(gap), header("Each type becomes"))
 			rows := rtObject
 			if s.byKeys {
 				rows = rtCount
@@ -788,11 +788,11 @@ func (t *Tool) rewritePanel(gtx layout.Context, env tool.Env, d *Document) {
 					return layout.Flex{Axis: layout.Horizontal, Gap: g}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-							return env.UI.ActionRow(gtx, t.btn("r.apply"), "Apply", "Enter", ui.BtnPrimary)
+							return env.UI.ActionRow(gtx, t.btn("r.apply"), ui.IconCheck, "Apply", "Enter", ui.BtnPrimary)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-							return env.UI.ActionRow(gtx, t.btn("r.copy"), "Copy result", "", ui.BtnSecondary)
+							return env.UI.ActionRow(gtx, t.btn("r.copy"), ui.IconCopy, "Copy result", "", ui.BtnSecondary)
 						}),
 					)
 				}),

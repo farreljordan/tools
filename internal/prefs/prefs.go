@@ -33,8 +33,15 @@ type Settings struct {
 	Base64Wrap        bool `json:"base64_wrap,omitempty"`
 	Base64LineNumbers bool `json:"base64_line_numbers,omitempty"`
 	Base64PanelWidth  int  `json:"base64_panel_width,omitempty"`
+	// TimestampUTC reads dates that name no zone as UTC instead of Jakarta.
+	TimestampUTC bool `json:"timestamp_utc,omitempty"`
+	// StackTracePackages are the user's own packages, separated by commas.
+	// Empty means the Stack trace tool finds them itself.
+	StackTracePackages string `json:"stack_trace_packages,omitempty"`
 	// UpdateCheckOff is stored inverted so automatic update checks default on.
 	UpdateCheckOff bool `json:"update_check_off,omitempty"`
+	// AnimationsOff is stored inverted so animations default to on.
+	AnimationsOff bool `json:"animations_off,omitempty"`
 }
 
 // Dir returns the app's config folder. TOOLS_CONFIG_DIR overrides it, which

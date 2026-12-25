@@ -27,6 +27,7 @@ type Renderer struct {
 	Material *material.Theme
 	Theme    *theme.Theme
 	hoverAt  map[*widget.Clickable]time.Time // tooltip hover start per button
+	motion   motion
 }
 
 // New creates the renderer. Text is laid out with the bundled Go fonts so the
@@ -62,6 +63,21 @@ func Face(mono bool) font.Font {
 		return font.Font{Typeface: "Go Mono"}
 	}
 	return font.Font{Typeface: "Go"}
+}
+
+// Strong is Label in the medium weight: headings, the selected item, the
+// text of a primary button. Weight carries hierarchy, not capitals or colour.
+func (r *Renderer) Strong(gtx layout.Context, txt string, size unit.Sp, col color.NRGBA, mono bool) layout.Dimensions {
+	l := material.Label(r.Material, size, txt)
+	l.Color = col
+	l.Font = Face(mono)
+	l.Font.Weight = font.Medium
+	if mono {
+		l.Font.Weight = font.Bold // Go Mono has no medium
+	}
+	l.MaxLines = 1
+	l.Truncator = "…"
+	return l.Layout(gtx)
 }
 
 // Label lays out one line of text, truncated rather than wrapped.

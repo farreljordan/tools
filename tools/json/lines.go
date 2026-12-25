@@ -59,11 +59,11 @@ func (t *Tool) Settings() []tool.Setting {
 	}
 	view := b(t.defaultRaw)
 	return []tool.Setting{
-		{Label: "Line numbers", Hint: "Lines in Raw, rows in Tree · " + ui.Key("Shift+N"), Kind: tool.SettingToggle, On: t.lineNums,
+		{Label: "Line numbers", Hint: "Lines in Raw, rows in Tree", Shortcut: ui.Key("Shift+N"), Kind: tool.SettingToggle, On: t.lineNums,
 			Set: func(v int) { t.setLineNumbers(v == 1) }},
 		{Label: "Open documents in", Hint: "The view a document starts in", Kind: tool.SettingChoice, Options: []string{"Tree", "Raw"}, Choice: view,
 			Set: func(v int) { t.setDefaultView(v == 1) }},
-		{Label: "Raw starts in edit mode", Hint: "Otherwise Raw opens read-only; " + ui.Key("E") + " toggles", Kind: tool.SettingToggle, On: t.defaultEditable,
+		{Label: "Raw starts in edit mode", Hint: "Otherwise Raw opens read-only", Shortcut: ui.Key("E"), Kind: tool.SettingToggle, On: t.defaultEditable,
 			Set: func(v int) { t.setDefaultEditable(v == 1) }},
 	}
 }

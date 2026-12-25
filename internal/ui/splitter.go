@@ -148,15 +148,13 @@ func (r *Renderer) Splitter(gtx layout.Context, s *Splitter, x, y0, y1 int) {
 	if hot {
 		Fill(gtx, p.Accent, image.Rect(x-1, y0, x+1, y1))
 	}
-	// Grip: a short pill centred on the edge, visible at rest.
-	gh, gw := gtx.Dp(unit.Dp(28)), gtx.Dp(unit.Dp(4))
-	cy := (y0 + y1) / 2
-	grip := image.Rect(x-gw/2, cy-gh/2, x-gw/2+gw, cy+gh/2)
-	col := Mix(p.Border, p.Muted, 0.35)
+	// Grip: a short pill centred on the edge. At rest the edge is just the
+	// pane's hairline; the resize cursor and this grip appear on approach.
 	if hot {
-		col = p.Accent
+		gh, gw := gtx.Dp(unit.Dp(28)), gtx.Dp(unit.Dp(4))
+		cy := (y0 + y1) / 2
+		RRect(gtx, p.Accent, image.Rect(x-gw/2, cy-gh/2, x-gw/2+gw, cy+gh/2), gw/2)
 	}
-	RRect(gtx, col, grip, gw/2)
 	// A generous strip makes the edge easy to grab at 125/150% scaling while
 	// the visible rule stays 1px. The cursor is registered on this same area,
 	// so it wins over any cursor from the panes next to it.

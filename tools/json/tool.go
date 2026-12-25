@@ -76,7 +76,11 @@ type Tool struct {
 	menuSel    int
 	menuClicks []widget.Clickable
 	menuScrim  ui.Scrim
-	menuList   widget.List
+	// barShown is the highest toolbar priority shown at this width.
+	barShown int
+	// copied is set by writeClipboard; see runCopy.
+	copied   bool
+	menuList widget.List
 
 	renameBar    bool
 	renameEditor widget.Editor

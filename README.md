@@ -3,7 +3,8 @@
 One fast desktop window for small utilities. Go + [Gio](https://gioui.org),
 GPU-rendered, no webview and no HTML.
 
-Ships with **JSON**, **Base64** and **Diff**.
+Ships with **JSON**, **Base64**, **Diff**, **Timestamp**, **QR code**, **Ports** and
+**Stack trace**.
 
 ![JSON tree view](docs/screenshot-json.png)
 
@@ -430,7 +431,7 @@ error text are also written to the app log.
 ### Replace and redact
 
 The side panel's **Replace** tab (also *Replace / Redact…* in the `…` menu and
-Actions panel) rewrites the whole document in one step. Key order, formatting
+Actions tab) rewrites the whole document in one step. Key order, formatting
 and untouched numbers are kept exactly, and the result is always valid JSON.
 Choices are dropdowns; free text is only for the text itself and *Custom…*.
 
@@ -466,8 +467,9 @@ handing a scrubbed copy to someone else or to an AI.
 - Fixed-height tab strip, toolbar, status bar and Raw strip: nothing jumps when
   a document becomes invalid. The compact invalid-JSON card and Raw strip offer
   *Fix in Raw* / *Go to error*.
-- Lower-priority toolbar actions move into the `…` menu and Actions panel when
-  the window is narrow.
+- The side panel's **Actions** tab lists everything you can do to the document,
+  with icons and shortcuts. The `…` menu holds only what the toolbar does not
+  show, so it is short in a wide window and longer in a narrow one.
 - Scrollbars on Tree, Raw, the side panel, Library, menus and search results.
   The sidebar and side panel edges are resize grips.
 - Right-click: tree rows offer *Copy value/key/path*, *Expand/Collapse* and
@@ -494,7 +496,9 @@ touch Library documents, never files opened from disk.
 
 `Cmd/Ctrl+F` finds in the active document. Each tab keeps its own find bar:
 switching tabs shows that tab's search (a tab that never searched starts with
-the bar closed), and switching back restores it. `Cmd/Ctrl+K` searches all open
+the bar closed), and switching back restores it. `Cmd/Ctrl+K` runs commands
+and searches: type a few letters of any action (*pretty*, *copy path*, *go to
+diff*, *settings*) and press Enter, or type any text to search all open
 documents and every JSON file in the Library. Search jumps expand the path in
 Tree and select the match in Raw, even if the document is invalid (plain-text
 fallback). Only the matched text is highlighted. The find bar shows the current
@@ -520,12 +524,84 @@ Changed lines are highlighted per character, so a single-line string shows
 exactly which characters changed. *Swap*, *Clear*, *Line numbers*, and *Copy
 diff* are on the toolbar.
 
-## Settings and text size
+## Timestamp
 
-Open Settings with `Cmd+,` or the gear in the rail footer. It contains theme,
-text size, sidebar options and per-tool settings (JSON: line numbers, default
-view, Raw editable; Base64: alphabet, wrapping, line numbers). Text size is
-also available from the rail footer stepper: 80%, 90%, 100%, 110%, 125%.
+Paste an epoch number, a date or a whole log line and read it in Jakarta time
+and UTC, with how long ago it was. Seconds, milliseconds, microseconds and
+nanoseconds are told apart by size. Java date-times (also Jackson's
+`[2026,12,24,15,5]`), MongoDB `ISODate` and the creation time in an `ObjectId`
+are read too. Below are the forms to paste elsewhere:
+epoch seconds and milliseconds, and ISO 8601 in both zones. Click a row or press
+`Cmd/Ctrl+1` to `6` to copy it. `Cmd/Ctrl+Shift+V` pastes over what is there.
+
+With nothing typed it shows the current time; **Now** keeps it. A date that
+names no zone is read as Jakarta time, or UTC if you switch it on the toolbar.
+The status bar always says how the text was read.
+
+![Timestamp](docs/screenshot-timestamp.png)
+
+## QR code
+
+Paste or type a link or text and point your phone's camera at the code. It is
+made on this computer, nothing is uploaded. `Cmd/Ctrl+Shift+V` pastes over what
+is there and `Cmd/Ctrl+S` saves the code as a PNG in Downloads. Space around the
+text is left out. A code holds up to 2.9 KB of text, and the status bar warns
+about a `localhost` link, which a phone cannot open.
+
+![QR code](docs/screenshot-qr.png)
+
+## Ports
+
+Type a port to see whether it is free or which app has it, and stop that app.
+A Java app shows as its jar or main class, a Node or Python one as its script.
+An app's name works too, and so does a pasted error such as `Port 8080 was
+already in use`. With nothing typed it lists every port apps wait for TCP
+connections on. The list follows changes while it is open.
+
+**Stop** (`Enter` on a typed port) always asks first; `Cmd/Ctrl+Enter` confirms.
+macOS and Linux ask the app to close, and offer to force it when it has not
+after five seconds. Windows ends it at once. Right before stopping, the tool
+checks that the same process still has the port, and otherwise stops nothing.
+Apps of other users or the system show as *No access*: the tool never asks for
+admin rights.
+
+![Ports](docs/screenshot-ports.png)
+
+## Stack trace
+
+Paste a Java error, or the whole log it is in, and see the root cause first,
+your own lines in front and the library lines folded. `Cmd/Ctrl+V` is enough;
+the log can have other lines around the errors, several errors, terminal
+colours, Docker or Kubernetes prefixes, JSON entries, `\n\tat` escapes or the
+newest line on top. With several errors a list on the left picks one, and the
+same error is listed once with how often it happened.
+
+- `... 23 more` is filled in from the exception around it, so the root cause has
+  its whole stack.
+- Click a stack line to copy `BookingService.java:142`, which an IDE's *Go to
+  file* takes. **Copy short** (`Cmd/Ctrl+Shift+C`) copies the root cause and your
+  lines for a chat or ticket, **Copy all** the trace as Java prints it.
+- **Your packages** (`Cmd/Ctrl+P`) says which code is yours. Left empty, it is
+  everything that is not a known library.
+- `Cmd/Ctrl+Shift+E` shows or folds all library lines, `Cmd/Ctrl+E` the original
+  text.
+
+When there is no trace in the text, or only part of one (cut off, shortened by
+the logger, lines that cannot be read), it says so and what is missing.
+
+![Stack trace](docs/screenshot-stacktrace.png)
+
+## Settings
+
+Open Settings with `Cmd/Ctrl+,` or **Settings** at the bottom of the sidebar.
+It is one page: general settings (theme, text size, animations, indent width,
+sidebar), then each tool's own (JSON: line numbers, default view, Raw editable;
+Base64: alphabet, wrapping, line numbers; Timestamp: zone), updates and diagnostics. The index
+on the left jumps to a section. `↑`/`↓` move between settings, `←`/`→` or
+`Space` change one.
+
+Text size also changes with `Cmd/Ctrl +` and `Cmd/Ctrl −`. Turn **Animations**
+off to make every change instant.
 
 ![Settings](docs/screenshot-settings.png)
 
@@ -549,15 +625,20 @@ and 150%, then send the log: it shows the exact pointer scale the app received.
 
 ```text
 internal/shell/    rail, routing, theme, search, toasts, Settings, screenshots
-internal/ui/       control kit, frame, code area, scrollbars, splitter, icons
+internal/ui/       control kit, frame, code area, scrollbars, icons, motion
 internal/tool/     Tool / Host interfaces
 internal/prefs/    versioned settings
 tools/json/        JSON view, editing, transforms, Library, search
 tools/base64/      Base64 tool
+tools/diff/        Diff tool
+tools/timestamp/   Timestamp converter
+tools/qr/          QR code maker
+tools/ports/       Port checker
+tools/stacktrace/  Java stack trace reader
 ```
 
 To add a tool, create `tools/mytool/` implementing `tool.Tool`, then add one
-import and one registration line in `tools/registry.go`.
+import and one registration line in `tools/registry.go`. Implement `tool.Commander` to put its actions in the palette.
 
 ## Testing
 
@@ -566,8 +647,9 @@ go test ./...
 ```
 
 `make shots` drives the real shell through a headless GPU and checks the
-workflow at 840×560 and 1600×1000, light and dark, 100% and 125% text. The
-measurement gates are documented in [docs/GATES.md](docs/GATES.md).
+workflow at 840×560 and 1600×1000, light and dark, 100% and 125% text.
+`TOOLS_GALLERY=<dir> go test ./internal/shell -run TestGallery` renders every
+page in both themes. The measurement gates are documented in [docs/GATES.md](docs/GATES.md).
 
 ## Limits
 

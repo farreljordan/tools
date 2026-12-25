@@ -82,7 +82,7 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 						}),
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return env.UI.Switch(gtx, label, *on, c.Hovered())
+							return env.UI.Switch(gtx, c, label, *on, c.Hovered())
 						}),
 					)
 				})
@@ -91,7 +91,7 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 	}
 	encoding := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "ENCODING") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "Encoding") }),
 			layout.Rigid(toggle("o.url", "URL-safe alphabet", "", &t.urlSafe)),
 			layout.Rigid(toggle("o.wrap", "Wrap at 76 chars", "", &t.wrap)),
 			layout.Rigid(toggle("o.data", "Data URI prefix", "", &t.dataURI)),
@@ -104,7 +104,7 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 	}
 	preview := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "IMAGE") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "Image") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if t.img == nil {
 					return env.UI.LabelMax(gtx, "Open a PNG, JPEG or GIF ("+ui.Key("I")+") to encode it, or decode Base64 of an image to see it here.", th.Type.Small, th.Palette.Faint, false, 3)
@@ -133,38 +133,44 @@ func (t *Tool) optionsSections(env tool.Env) []layout.Widget {
 	return []layout.Widget{encoding, preview}
 }
 
-func (t *Tool) actionSections(env tool.Env) []layout.Widget {
-	type act struct {
-		id, label, shortcut string
-		variant             ui.ButtonVariant
-		wide                bool
-		run                 func(gtx layout.Context)
+// commands is everything the tool can do, for the Actions tab and the search
+// palette.
+func (t *Tool) commands() (convert, more []tool.Command) {
+	noOut := t.out.Editor.Len() == 0
+	empty := noOut && t.in.Editor.Len() == 0 && t.imageData == nil
+	return []tool.Command{
+		{Label: "Encode", Shortcut: ui.Key("E"), Icon: ui.IconCode, Run: func(layout.Context) { t.encode() }},
+		{Label: "Decode", Shortcut: ui.Key("D"), Icon: ui.IconRename, Run: func(layout.Context) { t.decode() }},
+		{Label: "Swap panes", Shortcut: ui.Key("Shift+X"), Icon: ui.IconSwap, Disabled: empty, Run: func(layout.Context) { t.swap() }},
+	}, []tool.Command{
+		{Label: "Copy output", Shortcut: ui.Key("Shift+C"), Icon: ui.IconCopy, Disabled: noOut, Run: t.copy},
+		{Label: "Encode an image…", Shortcut: ui.Key("I"), Icon: ui.IconImage, Run: t.toggleImageBar},
+		{Label: "Clear", Icon: ui.IconClear, Disabled: empty, Run: func(layout.Context) { t.clear() }},
 	}
-	group := func(title string, acts []act) layout.Widget {
+}
+
+// Commands lists what the search palette can run while this tool is open.
+func (t *Tool) Commands() []tool.Command {
+	convert, more := t.commands()
+	return append(convert, more...)
+}
+
+func (t *Tool) actionSections(env tool.Env) []layout.Widget {
+	group := func(title string, cmds []tool.Command) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			items := make([]ui.GridItem, len(acts))
-			for i, a := range acts {
-				c := t.btn("a." + a.id)
+			items := make([]ui.GridItem, len(cmds))
+			for i, cmd := range cmds {
+				c := t.btn("a." + cmd.Label)
 				for c.Clicked(gtx) {
-					a.run(gtx)
+					cmd.Run(gtx)
 				}
-				items[i] = ui.GridItem{Click: c, Label: a.label, Shortcut: a.shortcut, Variant: a.variant, Wide: a.wide}
+				items[i] = ui.GridItem{Click: c, Label: cmd.Label, Shortcut: cmd.Shortcut, Icon: cmd.Icon, Disabled: cmd.Disabled}
 			}
-			return env.UI.ActionGrid(gtx, title, 2, items)
+			return env.UI.ActionList(gtx, title, items)
 		}
 	}
-	return []layout.Widget{
-		group("CONVERT", []act{
-			{"encode", "Encode", ui.Key("E"), ui.BtnPrimary, false, func(layout.Context) { t.encode() }},
-			{"decode", "Decode", ui.Key("D"), ui.BtnSecondary, false, func(layout.Context) { t.decode() }},
-			{"swap", "Swap panes", ui.Key("Shift+X"), ui.BtnSecondary, true, func(layout.Context) { t.swap() }},
-		}),
-		group("MORE", []act{
-			{"copy", "Copy output", ui.Key("Shift+C"), ui.BtnSecondary, true, t.copy},
-			{"image", "Open image", ui.Key("I"), ui.BtnSecondary, false, func(gtx layout.Context) { t.toggleImageBar(gtx) }},
-			{"clear", "Clear", "", ui.BtnDanger, false, func(layout.Context) { t.clear() }},
-		}),
-	}
+	convert, more := t.commands()
+	return []layout.Widget{group("Convert", convert), group("More", more)}
 }
 
 // Settings is the Base64 section of the shell's Settings page: the defaults

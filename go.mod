@@ -4,6 +4,7 @@ go 1.24.0
 
 require (
 	gioui.org v0.10.3
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0
 	golang.org/x/mod v0.30.0
 	golang.org/x/sys v0.39.0

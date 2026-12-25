@@ -141,7 +141,6 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 	selected := i == t.selRow
 	if selected {
 		ui.Fill(gtx, th.Palette.Selection, rect)
-		ui.Fill(gtx, th.Palette.Accent, image.Rect(0, 0, gtx.Dp(2), h))
 	}
 	for {
 		click, ok := t.rowClicks[i].Update(gtx)
@@ -196,7 +195,7 @@ func (t *Tool) drawRow(gtx layout.Context, env tool.Env, d *Document, i int) lay
 				} else if len(kids) > 0 {
 					msg = fmt.Sprintf("… %d loaded, %d more (Enter)", len(kids), indexChunk)
 				}
-				t.text(gtx, env, indent, 5, msg, th.Palette.Accent, false, rect.Max.X)
+				t.text(gtx, env, indent, 5, msg, th.Palette.AccentText, false, rect.Max.X)
 			}
 		case rowNode:
 			n := row.Node
@@ -628,6 +627,7 @@ const clipboardTooBig = "Too large for the clipboard (over 256MB) · Save it to 
 // writeClipboard puts text on the system clipboard.
 func (t *Tool) writeClipboard(gtx layout.Context, s string) {
 	gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(s))})
+	t.copied = true
 }
 
 func formatBytes(n int) string {

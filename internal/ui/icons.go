@@ -16,11 +16,11 @@ type Icon func(gtx layout.Context, col color.NRGBA, size int)
 
 var (
 	searchIcon = mustIcon(icons.ActionSearch)
-	themeIcon  = mustIcon(icons.ActionSettingsBrightness)
 )
 
 // The app's icon set: Material Design glyphs for the conventional actions,
-// plus two drawn ones (sidebar and side panel) that Material lacks.
+// plus two drawn ones (sidebar and side panel) that Material lacks. The same
+// action has the same icon in the toolbar, menus, side panel and palette.
 var (
 	IconSearch      = mdIcon(searchIcon)
 	IconUndo        = mdIcon(mustIcon(icons.ContentUndo))
@@ -36,13 +36,46 @@ var (
 	IconDown        = mdIcon(mustIcon(icons.NavigationExpandMore))
 	IconAdd         = mdIcon(mustIcon(icons.ContentAdd))
 	IconSettings    = mdIcon(mustIcon(icons.ActionSettings))
-	IconTheme       = mdIcon(themeIcon)
 	IconSwap        = mdIcon(mustIcon(icons.ActionSwapHoriz))
 	IconClear       = mdIcon(mustIcon(icons.ContentDeleteSweep))
 	IconImage       = mdIcon(mustIcon(icons.ImageImage))
 	IconVisible     = mdIcon(mustIcon(icons.ActionVisibility))
 	IconHidden      = mdIcon(mustIcon(icons.ActionVisibilityOff))
 	IconUpdate      = mdIcon(mustIcon(icons.ActionSystemUpdateAlt))
+	IconCheck       = mdIcon(mustIcon(icons.NavigationCheck))
+	IconPaste       = mdIcon(mustIcon(icons.ContentContentPaste))
+	IconFile        = mdIcon(mustIcon(icons.ActionDescription))
+	IconFolder      = mdIcon(mustIcon(icons.FileFolder))
+	IconNewFolder   = mdIcon(mustIcon(icons.FileCreateNewFolder))
+	IconOpenFile    = mdIcon(mustIcon(icons.EditorInsertDriveFile))
+	IconNewFile     = mdIcon(mustIcon(icons.ActionNoteAdd))
+	IconDelete      = mdIcon(mustIcon(icons.ActionDelete))
+	IconCut         = mdIcon(mustIcon(icons.ContentContentCut))
+	IconSelectAll   = mdIcon(mustIcon(icons.ContentSelectAll))
+	IconDuplicate   = mdIcon(mustIcon(icons.ImageControlPointDuplicate))
+	IconInside      = mdIcon(mustIcon(icons.NavigationSubdirectoryArrowRight))
+	IconRename      = mdIcon(mustIcon(icons.EditorTitle))
+	IconLink        = mdIcon(mustIcon(icons.ContentLink))
+	IconPretty      = mdIcon(mustIcon(icons.EditorFormatIndentIncrease))
+	IconMinify      = mdIcon(mustIcon(icons.EditorShortText))
+	IconEscape      = mdIcon(mustIcon(icons.EditorFormatQuote))
+	IconUnescape    = mdIcon(mustIcon(icons.EditorFormatClear))
+	IconReplace     = mdIcon(mustIcon(icons.ActionFindReplace))
+	IconValidate    = mdIcon(mustIcon(icons.ActionSpellcheck))
+	IconNumbers     = mdIcon(mustIcon(icons.EditorFormatListNumbered))
+	IconTree        = mdIcon(mustIcon(icons.ActionTOC))
+	IconCode        = mdIcon(mustIcon(icons.ActionCode))
+	IconCompare     = mdIcon(mustIcon(icons.ActionCompareArrows))
+	IconSun         = mdIcon(mustIcon(icons.ImageWBSunny))
+	IconMoon        = mdIcon(mustIcon(icons.ImageBrightness3))
+	IconTextSize    = mdIcon(mustIcon(icons.EditorFormatSize))
+	IconRefresh     = mdIcon(mustIcon(icons.NavigationRefresh))
+	IconMinus       = mdIcon(mustIcon(icons.ContentRemove))
+	IconReport      = mdIcon(mustIcon(icons.ActionBugReport))
+	IconInfo        = mdIcon(mustIcon(icons.ActionInfoOutline))
+	IconWarning     = mdIcon(mustIcon(icons.AlertWarning))
+	IconError       = mdIcon(mustIcon(icons.AlertError))
+	IconSuccess     = mdIcon(mustIcon(icons.ActionCheckCircle))
 	// IconPanelRight / IconPanelLeft: a window with a side pane, filled when
 	// the pane is shown (the convention in VS Code and macOS apps).
 	IconPanelRight   = panelIcon(true, false)
@@ -104,7 +137,9 @@ func (r *Renderer) SearchIcon(gtx layout.Context, col color.NRGBA, size unit.Dp)
 	return iconAt(gtx, searchIcon, col, gtx.Dp(size))
 }
 
-// ThemeIcon draws the light/dark toggle affordance.
-func (r *Renderer) ThemeIcon(gtx layout.Context, col color.NRGBA, size unit.Dp) layout.Dimensions {
-	return iconAt(gtx, themeIcon, col, gtx.Dp(size))
+// IconBox lays an icon out as a size×size widget, for use inside a Flex.
+func IconBox(gtx layout.Context, ic Icon, col color.NRGBA, size unit.Dp) layout.Dimensions {
+	sz := gtx.Dp(size)
+	ic(gtx, col, sz)
+	return layout.Dimensions{Size: image.Pt(sz, sz)}
 }

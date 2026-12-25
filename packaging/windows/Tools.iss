@@ -66,7 +66,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "Tools.exe"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Tools"; Filename: "{app}\Tools.exe"; WorkingDir: "{app}"; Comment: "JSON, Base64 and Diff in one fast window"
+Name: "{userprograms}\Tools"; Filename: "{app}\Tools.exe"; WorkingDir: "{app}"; Comment: "JSON, Base64, Diff, Timestamp, QR code, Ports and Stack trace in one fast window"
 Name: "{userdesktop}\Tools"; Filename: "{app}\Tools.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

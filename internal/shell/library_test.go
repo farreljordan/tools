@@ -78,6 +78,7 @@ func TestSettingsExposeLogPath(t *testing.T) {
 	t.Setenv("TOOLS_CONFIG_DIR", t.TempDir())
 	d := newDriver(t, 1200, 800, theme.Dark, 1, t.TempDir(), "logs")
 	d.click("Settings")
+	d.click("Go to Diagnostics")
 	if _, ok := d.find("Log file", 0); !ok {
 		t.Fatalf("Settings has no log section: %s", d.labels())
 	}

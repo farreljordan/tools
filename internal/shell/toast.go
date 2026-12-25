@@ -124,16 +124,24 @@ func (a *App) drawToasts(gtx layout.Context) {
 		if alpha < 0.05 {
 			alpha = 0.05
 		}
+		if a.motionOff {
+			alpha = 1
+		}
 		ts := a.ui.ToastSize(gtx, t.msg)
 		y -= ts.Y
-		off := op.Offset(image.Pt(right-ts.X, y)).Push(gtx.Ops)
+		// Rise the last few pixels while fading in.
+		rise := 0
+		if age < fadeIn {
+			rise = int(float32(gtx.Dp(8)) * (1 - alpha) * (1 - alpha))
+		}
+		off := op.Offset(image.Pt(right-ts.X, y+rise)).Push(gtx.Ops)
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Max: ts}
 		a.ui.Toast(cgtx, t.msg, t.level, alpha)
 		off.Pop()
 		y -= gtx.Dp(unit.Dp(8))
 	}
-	if animating {
+	if animating && !a.motionOff {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 }

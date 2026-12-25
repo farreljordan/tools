@@ -1,11 +1,15 @@
 package tools
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultRailIsRealToolsOnly(t *testing.T) {
 	all := All()
-	if len(all) != 3 || all[0].ID() != "json" || all[1].ID() != "base64" || all[2].ID() != "diff" {
-		t.Fatalf("default tools = %v, want json, base64 and diff", ids(all))
+	want := "json base64 diff timestamp qr ports stacktrace"
+	if got := strings.Join(ids(all), " "); got != want {
+		t.Fatalf("default tools = %s, want %s", got, want)
 	}
 }
 

@@ -476,7 +476,7 @@ func (t *Tool) inlineField(gtx layout.Context, env tool.Env, x, maxX, h int) {
 	}
 	maxX = max(maxX, x+gtx.Dp(120))
 	box := image.Rect(x-gtx.Dp(4), gtx.Dp(2), maxX, h-gtx.Dp(2))
-	border := p.Accent
+	border := p.AccentText
 	if t.ie.err != "" {
 		border = p.Error
 	}
@@ -522,29 +522,29 @@ func (t *Tool) structureItems(row Row) []menuAction {
 	_, hasParent := t.parentOf(row)
 	var items []menuAction
 	if !n.Kind.container() {
-		items = append(items, menuAction{label: "Edit value", hint: "Enter", run: func(gtx layout.Context) { t.beginEdit(fieldValue) }})
+		items = append(items, menuAction{label: "Edit value", icon: ui.IconEdit, hint: "Enter", run: func(gtx layout.Context) { t.beginEdit(fieldValue) }})
 	}
 	if n.KeyStart >= 0 {
-		items = append(items, menuAction{label: "Rename key", hint: "F2", run: func(gtx layout.Context) { t.beginEdit(fieldKey) }})
+		items = append(items, menuAction{label: "Rename key", icon: ui.IconRename, hint: "F2", run: func(gtx layout.Context) { t.beginEdit(fieldKey) }})
 	}
 	if hasParent {
 		label := "Add item below"
 		if p, _ := t.parentOf(row); p.Kind == Object {
 			label = "Add key below"
 		}
-		items = append(items, menuAction{label: label, hint: "N", run: func(gtx layout.Context) { t.addEntry(false) }})
+		items = append(items, menuAction{label: label, icon: ui.IconAdd, hint: "N", run: func(gtx layout.Context) { t.addEntry(false) }})
 	}
 	if n.Kind.container() {
 		label := "Add item inside"
 		if n.Kind == Object {
 			label = "Add key inside"
 		}
-		items = append(items, menuAction{label: label, hint: "Shift+N", run: func(gtx layout.Context) { t.addEntry(true) }})
+		items = append(items, menuAction{label: label, icon: ui.IconInside, hint: "Shift+N", run: func(gtx layout.Context) { t.addEntry(true) }})
 	}
 	if hasParent {
 		items = append(items,
-			menuAction{label: "Duplicate", hint: "D", run: func(gtx layout.Context) { t.duplicateEntry() }},
-			menuAction{label: "Delete", hint: "Del", run: func(gtx layout.Context) { t.deleteSelectedEntry() }},
+			menuAction{label: "Duplicate", icon: ui.IconDuplicate, hint: "D", run: func(gtx layout.Context) { t.duplicateEntry() }},
+			menuAction{label: "Delete", icon: ui.IconDelete, danger: true, hint: "Del", run: func(gtx layout.Context) { t.deleteSelectedEntry() }},
 		)
 	}
 	return items

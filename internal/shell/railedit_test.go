@@ -42,8 +42,8 @@ func TestSidebarEditMode(t *testing.T) {
 		t.Fatalf("rows not found: %s", d.labels())
 	}
 	d.drag(center(from), center(to))
-	if got := strings.Join(d.a.order, ","); got != "diff,json,base64" {
-		t.Fatalf("order after drag = %s, want diff,json,base64", got)
+	if got := strings.Join(d.a.order, ","); got != "diff,json,base64,timestamp,qr,ports,stacktrace" {
+		t.Fatalf("order after drag = %s, want diff,json,base64,timestamp,qr,ports,stacktrace", got)
 	}
 
 	// Hide Base64 with its eye, then finish.
@@ -75,7 +75,7 @@ func TestSidebarEditKeysAndSettings(t *testing.T) {
 	}
 	d.a.customizeSel = 0
 	d.key(key.NameDownArrow, key.ModShift)
-	if got := strings.Join(d.a.order, ","); got != "base64,json,diff" {
+	if got := strings.Join(d.a.order, ","); got != "base64,json,diff,timestamp,qr,ports,stacktrace" {
 		t.Fatalf("order after Shift+Down = %s", got)
 	}
 	d.key(key.NameSpace, 0)

@@ -8,6 +8,10 @@ import (
 	"github.com/farreljordan/tools/tools/base64"
 	"github.com/farreljordan/tools/tools/diff"
 	json "github.com/farreljordan/tools/tools/json"
+	"github.com/farreljordan/tools/tools/ports"
+	"github.com/farreljordan/tools/tools/qr"
+	"github.com/farreljordan/tools/tools/stacktrace"
+	"github.com/farreljordan/tools/tools/timestamp"
 )
 
 // All returns the rail order. Files are optional JSON documents to open at
@@ -17,5 +21,9 @@ func All(files ...string) []tool.Tool {
 		json.New(files...),
 		base64.New(),
 		diff.New(),
+		timestamp.New(),
+		qr.New(),
+		ports.New(),
+		stacktrace.New(),
 	}
 }

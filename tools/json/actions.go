@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -18,86 +19,195 @@ import (
 	"github.com/farreljordan/tools/internal/ui"
 )
 
+// menuAction is one thing to do, in every menu of this tool.
 type menuAction struct {
 	label  string
-	hint   string
-	header bool
-	run    func(layout.Context)
+	hint   string // shortcut, or a short note
+	icon   ui.Icon
+	header bool // a group title; without a label just a divider
+	danger bool
+	// disabled actions stay in place, drawn faint, so lists do not jump.
+	disabled bool
+	// id identifies an action whose label changes with its state.
+	id string
+	// bar is 1 + the toolbar priority of the button that does the same.
+	// While the toolbar shows that button, the More menu leaves it out.
+	bar int
+	run func(layout.Context)
 }
 
-func (t *Tool) menuItems() []menuAction {
+func (it menuAction) grid(c *widget.Clickable) ui.GridItem {
+	g := ui.GridItem{Click: c, Label: it.label, Shortcut: it.hint, Icon: it.icon, Disabled: it.disabled}
+	if it.danger {
+		g.Variant = ui.BtnDanger
+	}
+	return g
+}
+
+func (it menuAction) key() string {
+	if it.id != "" {
+		return it.id
+	}
+	return it.label
+}
+
+// Toolbar priorities: 0 always stays, higher numbers drop first.
+const (
+	prioAlways = 0
+	prioEscape = 1
+	prioFormat = 2
+	prioEdit   = 3
+	prioSave   = 3
+	prioFold   = 4
+	prioUndo   = 5
+	prioFind   = 6
+)
+
+// actions is everything that can be done to the open document. The Actions
+// panel lists all of it, the More menu what the toolbar has no room for, and
+// the search palette finds any of it by name.
+func (t *Tool) actions() []menuAction {
+	d := t.Active()
+	if d == nil {
+		return nil
+	}
 	h := func(title string) menuAction { return menuAction{label: title, header: true} }
 	editLabel := "Edit text"
 	if t.rawView && t.editing {
 		editLabel = "Stop editing"
 	}
-	panel := "Hide panel"
-	if !t.rightOpen {
-		panel = "Show panel"
+	// The shortcut always copies the document, also from Raw.
+	copyLabel, copyKey := "Copy document", ui.Key("Shift+C")
+	if t.rawView {
+		copyLabel, copyKey = "Copy what Raw shows", ""
 	}
 	items := []menuAction{
-		h("VIEW"),
-		{label: "Tree", hint: ui.Key("1"), run: func(gtx layout.Context) { t.setRawView(gtx, false) }},
-		{label: "Raw", hint: ui.Key("2"), run: func(gtx layout.Context) { t.setRawView(gtx, true) }},
-		{label: editLabel, hint: ui.Key("E"), run: func(gtx layout.Context) {
-			if t.rawView {
-				t.toggleEditing(gtx)
-			} else {
-				t.editInRaw(gtx)
-			}
-		}},
+		h("Transform"),
+		{label: "Pretty", icon: ui.IconPretty, hint: ui.Key("Shift+P"), bar: 1 + prioFormat, run: func(gtx layout.Context) { t.formatJSON(true) }},
+		{label: "Minify", icon: ui.IconMinify, hint: ui.Key("Shift+M"), bar: 1 + prioFormat, run: func(gtx layout.Context) { t.formatJSON(false) }},
+		{label: "Unescape", icon: ui.IconUnescape, hint: ui.Key("Shift+U"), bar: 1 + prioEscape, run: func(gtx layout.Context) { t.unescapeInPlace(gtx) }},
+		{label: "Escape", icon: ui.IconEscape, hint: ui.Key("Shift+E"), bar: 1 + prioEscape, run: func(gtx layout.Context) { t.escapeInPlace(gtx) }},
+		{label: "Replace / Redact…", icon: ui.IconReplace, run: func(gtx layout.Context) { t.openRewrite(gtx) }},
+		{label: "Validate", icon: ui.IconValidate, run: func(gtx layout.Context) { t.validateNow() }},
+		h("Copy"),
+		{label: copyLabel, id: "copy", icon: ui.IconCopy, hint: copyKey, bar: 1 + prioAlways, run: func(gtx layout.Context) { t.copyCurrent(gtx) }},
+		{label: "Copy escaped", icon: ui.IconEscape, run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
 	}
-	if t.escapedSrc && t.rawView {
-		items = append(items, menuAction{label: t.escapeLabel(), run: func(gtx layout.Context) { t.toggleEscapedView(gtx) }})
+	if !t.rawView && !t.diffView {
+		items = append(items,
+			menuAction{label: "Copy value", icon: ui.IconCode, hint: "C", run: func(gtx layout.Context) { t.copySelected(gtx) }},
+			menuAction{label: "Copy path", icon: ui.IconLink, run: func(gtx layout.Context) { t.copyPath(gtx) }},
+		)
 	}
 	items = append(items,
-		menuAction{label: t.lineNumbersLabel(), hint: ui.Key("Shift+N"), run: func(gtx layout.Context) { t.setLineNumbers(!t.lineNums) }},
-		menuAction{label: "Expand all", run: func(gtx layout.Context) { t.foldAll(gtx, true) }},
-		menuAction{label: "Collapse all", run: func(gtx layout.Context) { t.foldAll(gtx, false) }},
-		menuAction{label: "Find in document", hint: ui.Key("F"), run: func(gtx layout.Context) { t.openFind(gtx) }},
-		menuAction{label: "Search all files", hint: ui.Key("K"), run: func(gtx layout.Context) { t.openGlobalSearch(gtx) }},
-		menuAction{label: panel, hint: ui.Key("\\"), run: func(gtx layout.Context) { t.togglePanel() }},
-		h("TRANSFORM"),
-		menuAction{label: "Unescape", hint: ui.Key("Shift+U"), run: func(gtx layout.Context) { t.unescapeInPlace(gtx) }},
-		menuAction{label: "Escape", hint: ui.Key("Shift+E"), run: func(gtx layout.Context) { t.escapeInPlace(gtx) }},
-		menuAction{label: "Pretty", hint: ui.Key("Shift+P"), run: func(gtx layout.Context) { t.formatJSON(true) }},
-		menuAction{label: "Minify", hint: ui.Key("Shift+M"), run: func(gtx layout.Context) { t.formatJSON(false) }},
-		menuAction{label: "Validate", run: func(gtx layout.Context) { t.validateNow() }},
-		menuAction{label: "Replace / Redact…", run: func(gtx layout.Context) { t.openRewrite(gtx) }},
-		menuAction{label: "Undo", hint: ui.Key("Z"), run: func(gtx layout.Context) { t.undoAction(gtx, false) }},
-		menuAction{label: "Redo", hint: ui.Key("Shift+Z"), run: func(gtx layout.Context) { t.undoAction(gtx, true) }},
-		h("COPY"),
-		menuAction{label: "Copy document", hint: ui.Key("Shift+C"), run: func(gtx layout.Context) { t.copyAll(gtx) }},
-		menuAction{label: "Copy as escaped string", run: func(gtx layout.Context) { t.escapeCopy(gtx) }},
-		h("FILE"),
-		menuAction{label: "Save", hint: ui.Key("S"), run: func(gtx layout.Context) { t.saveAction(gtx) }},
-		menuAction{label: "Save to Library…", hint: ui.Key("Shift+S"), run: func(gtx layout.Context) { t.startSave(gtx) }},
-		menuAction{label: "Rename…", hint: "F2", run: func(gtx layout.Context) { t.startRename(gtx) }},
-		menuAction{label: "Library", hint: ui.Key("L"), run: func(gtx layout.Context) { t.openLibrary(gtx) }},
-		menuAction{label: "New tab", hint: ui.Key("T"), run: func(gtx layout.Context) { t.openStart(gtx) }},
+		h("Edit"),
+		menuAction{label: editLabel, id: "edit", icon: ui.IconEdit, hint: ui.Key("E"), bar: 1 + prioEdit, run: t.toggleEditMode},
+		menuAction{label: "Find", icon: ui.IconSearch, hint: ui.Key("F"), bar: 1 + prioFind, run: t.openFind},
+		menuAction{label: "Undo", icon: ui.IconUndo, hint: ui.Key("Z"), bar: 1 + prioUndo, disabled: !t.canUndo(d), run: func(gtx layout.Context) { t.undoAction(gtx, false) }},
+		menuAction{label: "Redo", icon: ui.IconRedo, hint: ui.Key("Shift+Z"), bar: 1 + prioUndo, disabled: !t.canRedo(d), run: func(gtx layout.Context) { t.undoAction(gtx, true) }},
+		menuAction{label: "Expand all", icon: ui.IconExpandAll, bar: 1 + prioFold, run: func(gtx layout.Context) { t.foldAll(gtx, true) }},
+		menuAction{label: "Collapse all", icon: ui.IconCollapseAll, bar: 1 + prioFold, run: func(gtx layout.Context) { t.foldAll(gtx, false) }},
+		menuAction{label: t.lineNumbersLabel(), id: "numbers", icon: ui.IconNumbers, hint: ui.Key("Shift+N"), run: func(gtx layout.Context) { t.setLineNumbers(!t.lineNums) }},
+	)
+	if t.escapedSrc && t.rawView {
+		items = append(items, menuAction{label: t.escapeLabel(), id: "source", icon: ui.IconVisible, run: t.toggleEscapedView})
+	}
+	items = append(items,
+		h("File"),
+		menuAction{label: "Save", icon: ui.IconSave, hint: ui.Key("S"), bar: 1 + prioSave, run: t.saveAction},
+		menuAction{label: "Save to Library…", icon: ui.IconLibrary, hint: ui.Key("Shift+S"), run: t.startSave},
+		menuAction{label: "Rename…", icon: ui.IconRename, run: t.startRename},
 	)
 	if t.rawView && t.editDirty {
-		items = append(items, menuAction{label: "Discard edits", run: func(gtx layout.Context) { t.discardEdit(gtx) }})
+		items = append(items, menuAction{label: "Discard edits", icon: ui.IconUndo, danger: true, run: t.discardEdit})
 	}
-	items = append(items, menuAction{label: "Close tab", hint: ui.Key("W"), run: func(gtx layout.Context) {
-		t.mu.RLock()
-		i := t.active
-		t.mu.RUnlock()
-		t.pendingClose = i
-	}})
+	if d.libraryPath != "" {
+		items = append(items, menuAction{label: "Delete from Library", icon: ui.IconDelete, danger: true, run: t.startDelete})
+	}
 	return items
 }
 
-func (t *Tool) openGlobalSearch(gtx layout.Context) {
-	if t.host != nil {
-		t.host.OpenSearch()
+// menuItems is the More menu: the actions the toolbar does not show at this
+// width, with dividers between groups.
+func (t *Tool) menuItems() []menuAction {
+	var items []menuAction
+	group := false
+	for _, it := range t.actions() {
+		if it.header {
+			group = len(items) > 0
+			continue
+		}
+		if it.bar > 0 && it.bar <= 1+t.barShown {
+			continue
+		}
+		if group {
+			items = append(items, menuAction{header: true})
+			group = false
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+// Commands lists what the search palette can run while this tool is open.
+func (t *Tool) Commands() []tool.Command {
+	var cmds []tool.Command
+	add := func(items ...menuAction) {
+		for _, it := range items {
+			if !it.header {
+				cmds = append(cmds, tool.Command{Label: it.label, Shortcut: it.hint, Icon: it.icon, Disabled: it.disabled, Run: it.run})
+			}
+		}
+	}
+	hasDoc := t.Active() != nil && !t.startOpen
+	if hasDoc {
+		add(t.actions()...)
+		add(
+			menuAction{label: "Show Tree", icon: ui.IconTree, hint: ui.Key("1"), run: func(gtx layout.Context) { t.setRawView(gtx, false) }},
+			menuAction{label: "Show Raw", icon: ui.IconCode, hint: ui.Key("2"), run: func(gtx layout.Context) { t.setRawView(gtx, true) }},
+			menuAction{label: "Show Diff", icon: ui.IconCompare, hint: ui.Key("3"), run: t.setDiffView},
+			menuAction{label: "Show or hide the side panel", icon: ui.IconPanelRight, hint: ui.Key("\\"), run: func(layout.Context) { t.togglePanel() }},
+		)
+	}
+	add(
+		menuAction{label: "Paste as new document", icon: ui.IconPaste, run: t.requestPaste},
+		menuAction{label: "New blank document", icon: ui.IconNewFile, hint: ui.Key("N"), run: t.newDocument},
+		menuAction{label: "Open file…", icon: ui.IconOpenFile, hint: ui.Key("O"), run: t.openPathBar},
+		menuAction{label: "Open Library", icon: ui.IconLibrary, hint: ui.Key("L"), run: t.openLibrary},
+	)
+	if hasDoc {
+		add(menuAction{label: "Close tab", icon: ui.IconClose, hint: ui.Key("W"), run: func(layout.Context) {
+			t.mu.RLock()
+			t.pendingClose = t.active
+			t.mu.RUnlock()
+		}})
+	}
+	return cmds
+}
+
+// toggleEditMode is the Edit button: it opens Raw for typing, or stops.
+func (t *Tool) toggleEditMode(gtx layout.Context) {
+	if t.rawView {
+		t.toggleEditing(gtx)
+	} else {
+		t.editInRaw(gtx)
+	}
+}
+
+// runCopy runs an action for button c, which shows a check mark if the
+// action put something on the clipboard.
+func (t *Tool) runCopy(gtx layout.Context, u *ui.Renderer, c *widget.Clickable, run func(layout.Context)) {
+	t.copied = false
+	run(gtx)
+	if t.copied {
+		u.Confirm(gtx, c)
 	}
 }
 
 func (t *Tool) openMenu(gtx layout.Context) {
 	t.ctxItems = nil
 	t.menuOpen = true
-	t.menuSel = 1
+	t.menuSel = 0
 	t.menuList.Position = layout.Position{}
 	if t.host != nil {
 		t.host.CaptureKeyboard(true)
@@ -123,7 +233,7 @@ func (t *Tool) handleMenuKeys(gtx layout.Context) {
 			if i < 0 || i >= len(items) {
 				return
 			}
-			if !items[i].header {
+			if !items[i].header && !items[i].disabled {
 				t.menuSel = i
 				t.menuList.ScrollTo(i)
 				return
@@ -154,7 +264,7 @@ func (t *Tool) handleMenuKeys(gtx layout.Context) {
 		case key.NameDownArrow:
 			step(1)
 		case key.NameReturn, key.NameEnter:
-			if t.menuSel >= 0 && t.menuSel < len(items) && !items[t.menuSel].header {
+			if t.menuSel >= 0 && t.menuSel < len(items) && !items[t.menuSel].header && !items[t.menuSel].disabled {
 				item := items[t.menuSel]
 				t.closeMenu(gtx)
 				item.run(gtx)
@@ -174,15 +284,11 @@ func (t *Tool) menuOverlay(gtx layout.Context, env tool.Env) {
 	if len(t.menuClicks) < len(items) {
 		t.menuClicks = append(t.menuClicks, make([]widget.Clickable, len(items)-len(t.menuClicks))...)
 	}
-	rowH, headH := gtx.Dp(unit.Dp(30)), gtx.Dp(unit.Dp(26))
+	rowH := gtx.Dp(ui.ActionRowH)
 	pad := gtx.Dp(6)
 	h := pad * 2
 	for _, it := range items {
-		if it.header {
-			h += headH
-		} else {
-			h += rowH
-		}
+		h += t.menuRowH(gtx, it, rowH)
 	}
 	w := gtx.Dp(unit.Dp(260))
 	x := sz.X - w - gtx.Dp(unit.Dp(12))
@@ -205,33 +311,56 @@ func (t *Tool) menuOverlay(gtx layout.Context, env tool.Env) {
 		t.closeMenu(gtx)
 		return
 	}
-	ui.Fill(gtx, p.Scrim, image.Rectangle{Max: sz})
-	rad := gtx.Dp(10)
+	// Nothing behind the menu is dimmed: the document stays readable while
+	// choosing what to do with it.
+	defer env.UI.FadeIn(gtx, &t.menuList)()
+	rad := gtx.Dp(8)
 	ui.RRect(gtx, p.Shadow, rect.Add(image.Pt(0, gtx.Dp(3))).Inset(-gtx.Dp(1)), rad+gtx.Dp(1))
 	ui.Box(gtx, rect, rad, p.Panel, p.Border)
 	rectLayout(gtx, rect.Inset(1), func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(5)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return env.UI.List(gtx, &t.menuList, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-				return t.menuRow(gtx, env, i, items[i], rowH, headH)
+				return t.menuRow(gtx, env, i, items[i], rowH)
 			})
 		})
 	})
 }
 
-func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction, rowH, headH int) layout.Dimensions {
+// menuRowH is the height of one menu row: an action, a title or a divider.
+func (t *Tool) menuRowH(gtx layout.Context, it menuAction, rowH int) int {
+	switch {
+	case !it.header:
+		return rowH
+	case it.label == "":
+		return gtx.Dp(9)
+	}
+	return gtx.Dp(28)
+}
+
+func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction, rowH int) layout.Dimensions {
 	th := env.Theme
+	rect := image.Rect(0, 0, gtx.Constraints.Max.X, t.menuRowH(gtx, item, rowH))
 	if item.header {
-		rect := image.Rect(0, 0, gtx.Constraints.Max.X, headH)
-		if i > 0 {
-			ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(gtx.Dp(6), gtx.Dp(4), rect.Max.X-gtx.Dp(6), gtx.Dp(4)+1))
+		if item.label == "" {
+			ui.Fill(gtx, th.Palette.BorderSoft, image.Rect(0, rect.Max.Y/2, rect.Max.X, rect.Max.Y/2+1))
+		} else {
+			ui.CenterRow(gtx, rect, unit.Dp(8), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {
+				return env.UI.Strong(gtx, item.label, th.Type.Small, th.Palette.Muted, false)
+			})
 		}
-		ui.CenterRow(gtx, image.Rect(0, gtx.Dp(6), rect.Max.X, headH), unit.Dp(10), unit.Dp(10), func(gtx layout.Context) layout.Dimensions {
-			return env.UI.Label(gtx, item.label, th.Type.Micro, th.Palette.Faint, false)
-		})
 		return layout.Dimensions{Size: rect.Size()}
 	}
-	rect := image.Rect(0, 0, gtx.Constraints.Max.X, rowH)
 	c := &t.menuClicks[i]
+	draw := func(gtx layout.Context) layout.Dimensions {
+		env.UI.ActionLine(gtx, rect, item.grid(nil), i == t.menuSel && !item.disabled)
+		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+		semantic.LabelOp(item.label).Add(gtx.Ops)
+		semantic.EnabledOp(!item.disabled).Add(gtx.Ops)
+		return layout.Dimensions{Size: rect.Size()}
+	}
+	if item.disabled {
+		return draw(gtx)
+	}
 	for c.Clicked(gtx) {
 		t.menuSel = i
 		t.closeMenu(gtx)
@@ -241,22 +370,10 @@ func (t *Tool) menuRow(gtx layout.Context, env tool.Env, i int, item menuAction,
 		t.menuSel = i
 	}
 	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		if i == t.menuSel {
-			ui.RRect(gtx, th.Palette.Selection, rect, gtx.Dp(6))
+		if c.Hovered() {
+			pointer.CursorPointer.Add(gtx.Ops)
 		}
-		ui.CenterRow(gtx, rect, unit.Dp(10), unit.Dp(8), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, item.label, th.Type.Body, th.Palette.Fg, false)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Label(gtx, item.hint, th.Type.Micro, th.Palette.Faint, false)
-				}),
-			)
-		})
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		semantic.LabelOp(item.label).Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Size()}
+		return draw(gtx)
 	})
 }
 

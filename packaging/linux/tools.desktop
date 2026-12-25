@@ -2,10 +2,10 @@
 Type=Application
 Name=Tools
 GenericName=Developer utilities
-Comment=JSON, Base64 and Diff in one fast window
+Comment=JSON, Base64, Diff, Timestamp, QR code, Ports and Stack trace in one fast window
 Exec=@EXEC@
 Icon=@ICON@
 Terminal=false
 Categories=Development;Utility;
-Keywords=json;base64;diff;
+Keywords=json;base64;diff;timestamp;epoch;qr;port;stacktrace;java;
 StartupNotify=true

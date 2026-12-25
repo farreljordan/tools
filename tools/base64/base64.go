@@ -220,6 +220,9 @@ func (t *Tool) toolbar(gtx layout.Context, env tool.Env, rect image.Rectangle) {
 		t.toggleImageBar(gtx)
 	}
 	for t.btn("copy").Clicked(gtx) {
+		if t.out.Editor.Len() > 0 {
+			u.Confirm(gtx, t.btn("copy"))
+		}
 		t.copy(gtx)
 	}
 	for t.btn("panel").Clicked(gtx) {

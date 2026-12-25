@@ -96,28 +96,28 @@ func (t *Tool) rowMenu(row Row) []menuAction {
 	}
 	n := row.Node
 	items := []menuAction{
-		{label: "Copy value", hint: "C", run: func(gtx layout.Context) { t.copySelected(gtx) }},
+		{label: "Copy value", icon: ui.IconCopy, hint: "C", run: func(gtx layout.Context) { t.copySelected(gtx) }},
 	}
 	if key := t.fullKey(d, row); key != "" {
-		items = append(items, menuAction{label: "Copy key", run: func(gtx layout.Context) {
+		items = append(items, menuAction{label: "Copy key", icon: ui.IconRename, run: func(gtx layout.Context) {
 			t.writeClipboard(gtx, key)
 			t.notify("Copied key "+ui.Ellipsis(key, 40), ui.LevelSuccess)
 		}})
 	}
-	items = append(items, menuAction{label: "Copy path", run: func(gtx layout.Context) { t.copyPath(gtx) }})
+	items = append(items, menuAction{label: "Copy path", icon: ui.IconLink, run: func(gtx layout.Context) { t.copyPath(gtx) }})
 	if t.treeEditBlock(d) == "" {
-		items = append(items, menuAction{label: "EDIT", header: true})
+		items = append(items, menuAction{header: true})
 		items = append(items, t.structureItems(row)...)
-		items = append(items, menuAction{label: "", header: true})
+		items = append(items, menuAction{header: true})
 	}
 	if n.Kind.container() {
-		label := "Expand"
+		label, ic := "Expand", ui.IconExpandAll
 		if row.Expanded {
-			label = "Collapse"
+			label, ic = "Collapse", ui.IconCollapseAll
 		}
-		items = append(items, menuAction{label: label, hint: "Space", run: func(gtx layout.Context) { t.toggle(n) }})
+		items = append(items, menuAction{label: label, icon: ic, hint: "Space", run: func(gtx layout.Context) { t.toggle(n) }})
 	}
-	items = append(items, menuAction{label: "Edit in Raw", hint: ui.Key("E"), run: func(gtx layout.Context) { t.editInRaw(gtx) }})
+	items = append(items, menuAction{label: "Edit in Raw", icon: ui.IconCode, hint: ui.Key("E"), run: func(gtx layout.Context) { t.editInRaw(gtx) }})
 	return items
 }
 
@@ -155,7 +155,7 @@ func (t *Tool) rawMenu() []menuAction {
 		copyLabel = "Copy all"
 	}
 	items := []menuAction{
-		{label: copyLabel, hint: ui.Key("C"), run: func(gtx layout.Context) {
+		{label: copyLabel, icon: ui.IconCopy, hint: ui.Key("C"), run: func(gtx layout.Context) {
 			if hasSel {
 				s := t.rawArea.Editor.SelectedText()
 				t.writeClipboard(gtx, s)
@@ -167,18 +167,18 @@ func (t *Tool) rawMenu() []menuAction {
 	}
 	if t.editing {
 		if hasSel {
-			items = append(items, menuAction{label: "Cut", hint: ui.Key("X"), run: func(gtx layout.Context) {
+			items = append(items, menuAction{label: "Cut", icon: ui.IconCut, hint: ui.Key("X"), run: func(gtx layout.Context) {
 				t.writeClipboard(gtx, t.rawArea.Editor.SelectedText())
 				t.rawArea.Editor.Insert("")
 				t.rawFocus = true
 			}})
 		}
-		items = append(items, menuAction{label: "Paste", hint: ui.Key("V"), run: func(gtx layout.Context) {
+		items = append(items, menuAction{label: "Paste", icon: ui.IconPaste, hint: ui.Key("V"), run: func(gtx layout.Context) {
 			gtx.Execute(key.FocusCmd{Tag: &t.rawArea.Editor})
 			gtx.Execute(clipboard.ReadCmd{Tag: &t.rawArea.Editor})
 		}})
 	}
-	items = append(items, menuAction{label: "Select all", hint: ui.Key("A"), run: func(gtx layout.Context) {
+	items = append(items, menuAction{label: "Select all", icon: ui.IconSelectAll, hint: ui.Key("A"), run: func(gtx layout.Context) {
 		t.rawArea.Editor.SetCaret(t.rawArea.Editor.Len(), 0)
 		t.rawFocus = true
 	}})
@@ -186,6 +186,6 @@ func (t *Tool) rawMenu() []menuAction {
 	if t.editing {
 		editLabel = "Stop editing"
 	}
-	items = append(items, menuAction{label: editLabel, hint: ui.Key("E"), run: func(gtx layout.Context) { t.toggleEditing(gtx) }})
+	items = append(items, menuAction{label: editLabel, icon: ui.IconEdit, hint: ui.Key("E"), run: func(gtx layout.Context) { t.toggleEditing(gtx) }})
 	return items
 }

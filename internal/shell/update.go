@@ -227,7 +227,7 @@ func (a *App) updateSettings() []tool.Setting {
 	s := a.upd.snapshot()
 	return []tool.Setting{{
 		Label: "Check for updates automatically",
-		Hint:  "At start and once a day, from github.com/" + update.Repo + " releases",
+		Hint:  "At start and once a day, from GitHub releases",
 		Kind:  tool.SettingToggle,
 		On:    !s.autoOff,
 		Set:   func(v int) { a.setUpdateAutoCheck(v == 1) },
@@ -377,7 +377,7 @@ func (a *App) updatesSection(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	label := fmt.Sprintf("Tools %s", version.Current())
-	return a.settingRow(gtx, label, a.updateStatus(s)+" · "+platformName(), func(gtx layout.Context) layout.Dimensions {
+	return a.settingRow(gtx, label, "", a.updateStatus(s)+" · "+platformName(), func(gtx layout.Context) layout.Dimensions {
 		var btns []layout.FlexChild
 		if offered {
 			if canInstall {
@@ -386,7 +386,7 @@ func (a *App) updatesSection(gtx layout.Context) layout.Dimensions {
 					label = "Try again"
 				}
 				btns = append(btns, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.ui.Button(gtx, installBtn, ui.ButtonStyle{Label: label, Compact: true, Variant: ui.BtnPrimary})
+					return a.ui.Button(gtx, installBtn, ui.ButtonStyle{Label: label, Icon: ui.IconUpdate, Compact: true, Variant: ui.BtnPrimary})
 				}))
 			}
 			notes := "Release notes"
@@ -399,7 +399,7 @@ func (a *App) updatesSection(gtx layout.Context) layout.Dimensions {
 		}
 		if s.state != updAvailable {
 			btns = append(btns, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return a.ui.Button(gtx, checkBtn, ui.ButtonStyle{Label: "Check now", Compact: true, Disabled: !release || s.busy()})
+				return a.ui.Button(gtx, checkBtn, ui.ButtonStyle{Label: "Check now", Icon: ui.IconRefresh, Compact: true, Disabled: !release || s.busy()})
 			}))
 		}
 		return layout.Flex{Axis: layout.Horizontal, Gap: gtx.Dp(unit.Dp(6))}.Layout(gtx, btns...)

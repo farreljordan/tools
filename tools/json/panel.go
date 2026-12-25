@@ -73,120 +73,39 @@ func (t *Tool) panelList(gtx layout.Context, env tool.Env, sections []layout.Wid
 // ---------------------------------------------------------------------------
 // Actions
 
+// actionsPanel lists every action, grouped, one per line with its shortcut.
 func (t *Tool) actionsPanel(gtx layout.Context, env tool.Env, d *Document) {
-	run := func(id string, f func()) {
-		for t.btn(id).Clicked(gtx) {
-			f()
+	for _, it := range t.actions() {
+		if it.header {
+			continue
+		}
+		c := t.btn("a." + it.key())
+		for c.Clicked(gtx) {
+			t.runCopy(gtx, env.UI, c, it.run)
 		}
 	}
-	run("a.tree", func() { t.setRawView(gtx, false) })
-	run("a.raw", func() { t.setRawView(gtx, true) })
-	run("a.diff", func() { t.setDiffView(gtx) })
-	run("a.edit", func() {
-		if t.rawView {
-			t.toggleEditing(gtx)
-		} else {
-			t.editInRaw(gtx)
-		}
-	})
-	run("a.source", func() { t.toggleEscapedView(gtx) })
-	run("a.fold", func() { t.foldAll(gtx, false) })
-	run("a.unfold", func() { t.foldAll(gtx, true) })
-	run("a.find", func() { t.openFind(gtx) })
-	run("a.unescape", func() { t.unescapeInPlace(gtx) })
-	run("a.escape", func() { t.escapeInPlace(gtx) })
-	run("a.pretty", func() { t.formatJSON(true) })
-	run("a.minify", func() { t.formatJSON(false) })
-	run("a.validate", func() { t.validateNow() })
-	run("a.undo", func() { t.undoAction(gtx, false) })
-	run("a.redo", func() { t.undoAction(gtx, true) })
-	run("a.rewrite", func() { t.openRewrite(gtx) })
-	run("a.copy", func() { t.copyCurrent(gtx) })
-	run("a.copyesc", func() { t.escapeCopy(gtx) })
-	run("a.copysel", func() { t.copySelected(gtx) })
-	run("a.copypath", func() { t.copyPath(gtx) })
-	run("a.save", func() { t.saveAction(gtx) })
-	run("a.saveas", func() { t.startSave(gtx) })
-	run("a.rename", func() { t.startRename(gtx) })
-	run("a.library", func() { t.openLibrary(gtx) })
-	run("a.newtab", func() { t.openStart(gtx) })
-	run("a.discard", func() { t.discardEdit(gtx) })
-	run("a.delete", func() { t.startDelete(gtx) })
-	run("a.close", func() {
-		t.mu.RLock()
-		i := t.active
-		t.mu.RUnlock()
-		t.pendingClose = i
-	})
-
-	editLabel := "Edit text"
-	if t.rawView && t.editing {
-		editLabel = "Stop editing"
-	}
-	view := []ui.GridItem{
-		{Click: t.btn("a.tree"), Label: "Tree", Shortcut: ui.Key("1"), Active: !t.rawView && !t.diffView},
-		{Click: t.btn("a.raw"), Label: "Raw", Shortcut: ui.Key("2"), Active: t.rawView},
-		{Click: t.btn("a.diff"), Label: "Diff", Shortcut: ui.Key("3"), Active: t.diffView},
-		{Click: t.btn("a.edit"), Label: editLabel, Shortcut: ui.Key("E"), Active: t.rawView && t.editing},
-		{Click: t.btn("a.find"), Label: "Find", Shortcut: ui.Key("F")},
-	}
-	if t.rawView && t.escapedSrc {
-		label := "Show original"
-		if t.rawEscaped {
-			label = "Show JSON"
-		}
-		view = append(view, ui.GridItem{Click: t.btn("a.source"), Label: label, Active: t.rawEscaped})
-	}
-	if !t.rawView {
-		view = append(view, ui.GridItem{Click: t.btn("a.unfold"), Label: "Expand all"}, ui.GridItem{Click: t.btn("a.fold"), Label: "Collapse all"})
-	}
-	transform := []ui.GridItem{
-		{Click: t.btn("a.unescape"), Label: "Unescape", Shortcut: ui.Key("Shift+U")},
-		{Click: t.btn("a.escape"), Label: "Escape", Shortcut: ui.Key("Shift+E")},
-		{Click: t.btn("a.pretty"), Label: "Pretty", Shortcut: ui.Key("Shift+P")},
-		{Click: t.btn("a.minify"), Label: "Minify", Shortcut: ui.Key("Shift+M")},
-		{Click: t.btn("a.validate"), Label: "Validate"},
-		{Click: t.btn("a.rewrite"), Label: "Replace / Redact…"},
-		{Click: t.btn("a.undo"), Label: "Undo", Shortcut: ui.Key("Z"), Disabled: !t.canUndo(d)},
-		{Click: t.btn("a.redo"), Label: "Redo", Shortcut: ui.Key("Shift+Z"), Disabled: !t.canRedo(d)},
-	}
-	copyLabel := "Copy document"
-	if t.rawView {
-		copyLabel = "Copy what Raw shows"
-	}
-	cp := []ui.GridItem{
-		{Click: t.btn("a.copy"), Label: copyLabel, Variant: ui.BtnPrimary, Wide: true},
-		{Click: t.btn("a.copyesc"), Label: "Copy escaped"},
-		{Click: t.btn("a.copypath"), Label: "Copy path", Disabled: t.rawView},
-	}
-	if !t.rawView {
-		cp = append(cp, ui.GridItem{Click: t.btn("a.copysel"), Label: "Copy value", Wide: true})
-	}
-	file := []ui.GridItem{
-		{Click: t.btn("a.save"), Label: "Save", Shortcut: ui.Key("S")},
-		{Click: t.btn("a.saveas"), Label: "Save to Library…"},
-		{Click: t.btn("a.rename"), Label: "Rename", Shortcut: "F2"},
-		{Click: t.btn("a.library"), Label: "Library", Shortcut: ui.Key("L")},
-		{Click: t.btn("a.newtab"), Label: "New tab", Shortcut: ui.Key("T")},
-		{Click: t.btn("a.close"), Label: "Close tab", Shortcut: ui.Key("W")},
-	}
-	if t.rawView && t.editDirty {
-		file = append(file, ui.GridItem{Click: t.btn("a.discard"), Label: "Discard edits", Variant: ui.BtnDanger, Wide: true})
-	}
-	if d.libraryPath != "" {
-		file = append(file, ui.GridItem{Click: t.btn("a.delete"), Label: "Delete from Library", Variant: ui.BtnDanger, Wide: true})
-	}
-	grid := func(title string, items []ui.GridItem) layout.Widget {
-		return func(gtx layout.Context) layout.Dimensions {
-			return env.UI.ActionGrid(gtx, title, 2, items)
+	// Built again: a click above may have changed what is possible.
+	var sections []layout.Widget
+	var title string
+	var items []ui.GridItem
+	flush := func() {
+		title, items := title, items
+		if len(items) > 0 {
+			sections = append(sections, func(gtx layout.Context) layout.Dimensions {
+				return env.UI.ActionList(gtx, title, items)
+			})
 		}
 	}
-	t.panelList(gtx, env, []layout.Widget{
-		grid("VIEW", view),
-		grid("TRANSFORM", transform),
-		grid("COPY", cp),
-		grid("FILE", file),
-	})
+	for _, it := range t.actions() {
+		if it.header {
+			flush()
+			title, items = it.label, nil
+			continue
+		}
+		items = append(items, it.grid(t.btn("a."+it.key())))
+	}
+	flush()
+	t.panelList(gtx, env, sections)
 }
 
 // ---------------------------------------------------------------------------
@@ -199,9 +118,8 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 		t.panelList(gtx, env, []layout.Widget{
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "DOCUMENT") }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return env.UI.Label(gtx, d.Label(), th.Type.Medium, p.Fg, false)
+						return env.UI.Strong(gtx, d.Label(), th.Type.Medium, p.Fg, false)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -261,10 +179,10 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 		t.applyValueEdit(gtx)
 	}
 	for t.btn("i.copy").Clicked(gtx) {
-		t.copySelected(gtx)
+		t.runCopy(gtx, env.UI, t.btn("i.copy"), t.copySelected)
 	}
 	for t.btn("i.path").Clicked(gtx) {
-		t.copyPath(gtx)
+		t.runCopy(gtx, env.UI, t.btn("i.path"), t.copyPath)
 	}
 	for t.btn("i.raw").Clicked(gtx) {
 		t.editInRaw(gtx)
@@ -275,7 +193,6 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 
 	node := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "SELECTED") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Label(gtx, truncateClean(name, 40), th.Type.Large, p.Fg, true)
 			}),
@@ -305,13 +222,13 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 	value := func(gtx layout.Context) layout.Dimensions {
 		if n.Kind.container() {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "EDIT") }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "Edit") }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return env.UI.LabelMax(gtx, "Add, rename or delete entries right in the tree (right-click, N, D, Del), or edit the whole text in Raw.", th.Type.Small, p.Faint, false, 3)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return env.UI.Button(gtx, t.btn("i.raw"), ui.ButtonStyle{Label: "Edit in Raw", Shortcut: ui.Key("E"), Stretch: true})
+					return env.UI.Button(gtx, t.btn("i.raw"), ui.ButtonStyle{Label: "Edit in Raw", Icon: ui.IconEdit, Shortcut: ui.Key("E"), Stretch: true})
 				}),
 			)
 		}
@@ -320,7 +237,7 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 			hint = "Text (quotes and escapes are added for you)"
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "VALUE") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "Value") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return env.UI.Input(gtx, &t.valueEd, "", true)
 			}),
@@ -333,23 +250,15 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Button(gtx, t.btn("i.apply"), ui.ButtonStyle{Label: "Apply", Shortcut: "Enter", Variant: ui.BtnPrimary, Stretch: true})
+				return env.UI.Button(gtx, t.btn("i.apply"), ui.ButtonStyle{Label: "Apply", Icon: ui.IconCheck, Shortcut: "Enter", Variant: ui.BtnPrimary, Stretch: true})
 			}),
 		)
 	}
-	copyRow := func(gtx layout.Context) layout.Dimensions {
-		gap := gtx.Dp(6)
-		w := (gtx.Constraints.Max.X - gap) / 2
-		return layout.Flex{Axis: layout.Horizontal, Gap: gap}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-				return env.UI.ActionRow(gtx, t.btn("i.copy"), "Copy value", "", ui.BtnSecondary)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-				return env.UI.ActionRow(gtx, t.btn("i.path"), "Copy path", "", ui.BtnSecondary)
-			}),
-		)
+	copies := func(gtx layout.Context) layout.Dimensions {
+		return env.UI.ActionList(gtx, "", []ui.GridItem{
+			{Click: t.btn("i.copy"), Label: "Copy value", Shortcut: "C", Icon: ui.IconCopy},
+			{Click: t.btn("i.path"), Label: "Copy path", Icon: ui.IconLink},
+		})
 	}
 	structure := func(gtx layout.Context) layout.Dimensions {
 		if t.treeEditBlock(d) != "" {
@@ -362,18 +271,14 @@ func (t *Tool) inspector(gtx layout.Context, env tool.Env, d *Document) {
 			for c.Clicked(gtx) {
 				it.run(gtx)
 			}
-			gi := ui.GridItem{Click: c, Label: it.label, Shortcut: it.hint}
-			if it.label == "Delete" {
-				gi.Variant = ui.BtnDanger
-			}
-			grid = append(grid, gi)
+			grid = append(grid, it.grid(c))
 		}
 		if len(grid) == 0 {
 			return layout.Dimensions{}
 		}
-		return env.UI.ActionGrid(gtx, "STRUCTURE", 2, grid)
+		return env.UI.ActionList(gtx, "Change the tree", grid)
 	}
-	t.panelList(gtx, env, []layout.Widget{node, value, structure, copyRow})
+	t.panelList(gtx, env, []layout.Widget{node, copies, value, structure})
 }
 
 // valueEditLimit is the largest value the Inspect field and the tree's
@@ -413,7 +318,7 @@ func (t *Tool) detailField(gtx layout.Context, env tool.Env, label, value string
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(unit.Dp(64))
-				return env.UI.Label(gtx, label, th.Type.Small, th.Palette.Faint, false)
+				return env.UI.Label(gtx, capitalize(label), th.Type.Small, th.Palette.Faint, false)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return env.UI.LabelMax(gtx, value, th.Type.Small, th.Palette.Fg, false, 3)
@@ -453,9 +358,8 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	info := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "THIS DOCUMENT") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return env.UI.Label(gtx, d.Label(), th.Type.Medium, th.Palette.Fg, false)
+				return env.UI.Strong(gtx, d.Label(), th.Type.Medium, th.Palette.Fg, false)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -465,11 +369,11 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 				return t.detailField(gtx, env, "size", formatBytes(d.Size()))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				state := "saved"
+				state := "Saved"
 				if d.modified {
-					state = "unsaved changes"
+					state = "Unsaved changes"
 				} else if d.libraryPath == "" && d.diskPath == "" {
-					state = "not saved yet"
+					state = "Not saved yet"
 				}
 				return t.detailField(gtx, env, "state", state)
 			}),
@@ -480,7 +384,7 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 				return layout.Flex{Axis: layout.Horizontal, Gap: gap}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
-						return env.UI.ActionRow(gtx, t.btn("f.save"), "Save", "", ui.BtnPrimary)
+						return env.UI.ActionRow(gtx, t.btn("f.save"), ui.IconSave, "Save", "", ui.BtnPrimary)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints = layout.Exact(image.Pt(w, gtx.Dp(ui.ControlH)))
@@ -488,7 +392,7 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 						if d.diskPath != "" {
 							label = "Save to Library"
 						}
-						return env.UI.ActionRow(gtx, t.btn("f.library"), label, "", ui.BtnSecondary)
+						return env.UI.ActionRow(gtx, t.btn("f.library"), ui.IconLibrary, label, "", ui.BtnSecondary)
 					}),
 				)
 			}),
@@ -496,7 +400,7 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 	}
 	defaults := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "NEW DOCUMENTS OPEN IN") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "New documents open in") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				active := 0
 				if t.defaultRaw {
@@ -508,7 +412,7 @@ func (t *Tool) filePanel(gtx layout.Context, env tool.Env, d *Document) {
 				)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "RAW STARTS") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return env.UI.SectionHeader(gtx, "Raw starts") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				active := 0
 				if t.defaultEditable {
